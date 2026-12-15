@@ -1,0 +1,129 @@
+# Spring AI + Ollama Showcase Lab (คู่มือภาษาไทย)
+
+> 🌐 **ภาษา / Language:** [English](./README.md) | **ภาษาไทย (Thai)**
+> 📐 **เอกสารสถาปัตยกรรมและ Mermaid Diagrams:** [คู่มือสถาปัตยกรรม (TH)](./docs/architecture.th.md) | [Architecture Guide (EN)](./docs/architecture.en.md)
+
+โปรเจกต์ต้นแบบ **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0 + Ollama (`qwen2.5:7b`)** รัน Local LLM บนเครื่องตัวเอง 100% โดยไม่ต้องใช้ API Key เสียเงิน
+
+---
+
+## ภาพรวมสถาปัตยกรรม (High-Level Architecture)
+
+```mermaid
+flowchart LR
+    U["หน้า Web Lab UI / HTTP Client"] -->|"REST & SSE (Port 8090)"| C["AiLabController (Spring MVC / Tomcat 11)"]
+    C --> S["AiLabService"]
+    S --> CC["Spring AI ChatClient (2.1.0)"]
+    CC -->|"HTTP /api/chat"| O["Local Ollama (Port 11434)"]
+    O --> M["qwen2.5:7b (Apple Metal GPU)"]
+    CC <-->|"วนลูปเรียก @Tool"| T["DevOpsTools (Java 21 Methods)"]
+```
+
+---
+
+## เทคโนโลยีที่ใช้ (Tech Stack)
+
+| ชั้นงาน | เทคโนโลยี | เวอร์ชัน |
+| :--- | :--- | :--- |
+| ภาษาและรันไทม์ | Java (Records + Virtual Threads) | Java 21 |
+| เว็บเฟรมเวิร์ก | Spring Boot (`spring-boot-starter-webmvc`) | 4.2.0 |
+| เฟรมเวิร์ก AI | Spring AI (`spring-ai-starter-model-ollama`) | 2.1.0 |
+| รันโมเดลบนเครื่อง | Ollama | Local (`localhost:11434`) |
+| โมเดลเริ่มต้น | `qwen2.5:7b` (4-bit quantized) | ~4.7 GB |
+| Build & Testing | Maven + JUnit + `spring-boot-starter-webmvc-test` | Maven 3.9+ |
+
+---
+
+## สรุป 4 Showcase ใน Lab
+
+| # | Showcase | Endpoint | ความสามารถของ Spring AI ที่ใช้ | โจทย์จริงที่นำไปใช้ได้ |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | **Basic Chat** | `POST /api/ai/chat` | `chatClient.prompt().user(...).call().content()` | ถาม-ตอบ, สรุปข้อความ, แปลภาษา หรือจัดหมวดหมู่ Ticket แบบ Synchronous |
+| 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | สตรีมคำตอบทีละ Token แบบ Real-time ด้วย `Flux<String>` + Virtual Threads + `SseEmitter` |
+| 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | บังคับให้ LLM ตอบตาม JSON Schema แล้วแปลงเข้า Java 21 `record` อัตโนมัติ |
+| 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | ให้ LLM ตัดสินใจเรียก Java Method จริงเอง แล้วนำผลจริงมาสรุปคำตอบ |
+
+👉 อ่านคำอธิบายเชิงลึกพร้อม Mermaid Diagram ของทั้ง 4 Showcase ได้ที่ **[คู่มือสถาปัตยกรรม (ภาษาไทย)](./docs/architecture.th.md)** ([English Version](./docs/architecture.en.md))
+
+---
+
+## สิ่งที่ต้องเตรียมก่อนรัน
+
+1. **Java 21+** และ **Maven 3.9+**
+2. เปิด **Ollama** และดึงโมเดล `qwen2.5:7b`:
+   ```bash
+   brew services start ollama
+   ollama pull qwen2.5:7b
+   ```
+
+## วิธีเริ่มต้นรันใช้งาน
+
+```bash
+# 1. รัน Unit Tests (ไม่ต้องต่อ Ollama ก็ผ่านได้)
+mvn clean test
+
+# 2. สตาร์ตแอป Spring Boot 4.2 บน port 8090
+mvn spring-boot:run
+```
+
+เปิดเบราว์เซอร์ไปที่ **http://localhost:8090** เพื่อกดทดสอบทั้ง 4 แท็บ หรือยิงผ่าน [`requests.http`](./requests.http)
+
+---
+
+## ตัวอย่างคำสั่ง `curl`
+
+```bash
+# 0. เช็กสถานะการเชื่อมต่อ Ollama และโมเดลที่ติดตั้ง
+curl http://localhost:8090/api/ai/status
+
+# 1. Basic Chat
+curl -X POST http://localhost:8090/api/ai/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"อธิบาย Java Virtual Threads แบบเข้าใจง่ายใน 3 ข้อ"}'
+
+# 2. Streaming SSE
+curl -N "http://localhost:8090/api/ai/stream?message=Summarize+Spring+AI+in+3+bullets"
+
+# 3. Structured Output -> แปลงเข้า Java Record (ArchitectureReview)
+curl -X POST http://localhost:8090/api/ai/review \
+  -H "Content-Type: application/json" \
+  -d '{"scenario":"ระบบชำระเงินด้วย Spring Boot 4, Kafka, Redis และ PostgreSQL"}'
+
+# 4. AI Agent + @Tool Calling
+curl -X POST http://localhost:8090/api/ai/agent \
+  -H "Content-Type: application/json" \
+  -d '{"message":"เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ของ SLA 99.95% ให้หน่อย"}'
+```
+
+---
+
+## โครงสร้างโปรเจกต์
+
+```text
+spring-ai-ollama-demo/
+├── README.md                              # เอกสารภาพรวม (English)
+├── README.th.md                           # เอกสารภาพรวม (ภาษาไทย - ไฟล์นี้)
+├── docs/
+│   ├── architecture.en.md                 # เจาะลึกสถาปัตยกรรม + Mermaid (English)
+│   └── architecture.th.md                 # เจาะลึกสถาปัตยกรรม + Mermaid (ภาษาไทย)
+├── requests.http                          # ไฟล์ยิงทดสอบใน IntelliJ HTTP Client
+├── pom.xml                                # Spring Boot 4.2.0 + Spring AI 2.1.0
+└── src/
+    ├── main/
+    │   ├── java/com/zengcode/springai/
+    │   │   ├── SpringAiOllamaDemoApplication.java
+    │   │   ├── config/AiConfig.java
+    │   │   ├── controller/AiLabController.java
+    │   │   ├── model/
+    │   │   │   ├── AgentResponse.java
+    │   │   │   ├── ArchitectureReview.java
+    │   │   │   ├── ArchitectureReviewRequest.java
+    │   │   │   ├── ChatRequest.java
+    │   │   │   └── ChatResponse.java
+    │   │   ├── service/AiLabService.java
+    │   │   └── tools/DevOpsTools.java
+    │   └── resources/
+    │       ├── application.yml
+    │       └── static/index.html
+    └── test/java/com/zengcode/springai/AiLabControllerTest.java
+```

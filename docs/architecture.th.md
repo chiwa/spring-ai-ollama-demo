@@ -1,0 +1,216 @@
+# คู่มือสถาปัตยกรรมและเจาะลึก Spring AI + Ollama
+
+> 🌐 **ภาษา / Language:** [Read in English](./architecture.en.md) | **ภาษาไทย (Thai)**
+> 🏠 **หน้าหลัก:** [README (ภาษาไทย)](../README.th.md) | [README (English)](../README.md)
+
+เอกสารนี้อธิบายการทำงานเบื้องหลังของ **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21** และ **Local Ollama (`qwen2.5:7b`)** ครบทั้ง 4 Showcase พร้อมแผนภาพ Mermaid สำหรับศึกษาและต่อยอดสู่ Production
+
+---
+
+## 1. สถาปัตยกรรมภาพรวม (End-to-End Component Architecture)
+
+Spring AI ช่วยแยก Business Logic ของฝั่ง Java ออกจากตัวรัน LLM ผ่าน **`ChatClient`** โดยมี `spring-ai-starter-model-ollama` คอยทำ Auto-Configuration เชื่อมต่อกับ Ollama จากค่าใน `application.yml` ทำให้วันหน้าหากต้องการสลับไปใช้ OpenAI, Gemini หรือ AWS Bedrock สามารถปรับที่ Dependency/Config ได้โดยแทบไม่ต้องแก้โค้ด Service
+
+```mermaid
+flowchart TD
+    subgraph Client["ฝั่งผู้ใช้งาน (Client Layer)"]
+        UI["หน้า Web Lab UI (static/index.html)"]
+        HTTP["curl / IntelliJ requests.http"]
+    end
+
+    subgraph App["แอป Spring Boot 4.2.0 (Port 8090 / Tomcat 11)"]
+        CTRL["AiLabController (REST & SSE)"]
+        SVC["AiLabService"]
+        CFG["AiConfig (ChatClient Bean + Default System Prompt)"]
+        CC["Spring AI ChatClient (2.1.0)"]
+        CONV["BeanOutputConverter (สร้าง JSON Schema & แปลง Record)"]
+        TOOLS["DevOpsTools (เมธอด Java ที่ติด @Tool / @ToolParam)"]
+    end
+
+    subgraph LocalAI["เครื่องรัน LLM บนเครื่อง (Port 11434)"]
+        OLLAMA["Ollama Server (/api/chat, /api/tags)"]
+        MODEL["qwen2.5:7b (4-bit Quantized บน Apple Metal GPU)"]
+    end
+
+    UI -->|"HTTP JSON / EventSource SSE"| CTRL
+    HTTP -->|"HTTP JSON / SSE"| CTRL
+    CTRL --> SVC
+    CFG -.->|"กำหนดค่าเริ่มต้น"| CC
+    SVC --> CC
+    SVC -->|"เช็กสถานะ (/api/tags)"| OLLAMA
+    CC <-->|"ตรวจสอบโครงสร้าง JSON"| CONV
+    CC <-->|"ลูปเรียกเครื่องมือ Java"| TOOLS
+    CC -->|"POST /api/chat"| OLLAMA
+    OLLAMA --> MODEL
+```
+
+### จุดตั้งค่าหลัก (`AiConfig` + `application.yml`)
+- `application.yml` กำหนด `spring.ai.ollama.base-url` (`http://localhost:11434`), `model` (`qwen2.5:7b`) และ `temperature` (`0.4`)
+- `AiConfig.chatClient(ChatClient.Builder)` สร้าง `ChatClient` กลางพร้อม Default System Prompt ที่รองรับทั้งภาษาไทยและอังกฤษ
+
+---
+
+## 2. Showcase 1 — Basic Synchronous Chat (`POST /api/ai/chat`)
+
+### เหมาะกับงานแบบไหน
+เหมาะกับงานหลังบ้านที่ต้องการผลลัพธ์เต็มก้อนก่อนประมวลผลต่อ เช่น จัดหมวดหมู่ Ticket, สรุปรายงาน, แปลข้อความ หรือ Batch Job
+
+### แผนภาพลำดับการทำงาน (Sequence Diagram)
+
+```mermaid
+sequenceDiagram
+    actor User as ผู้ใช้งาน
+    participant Ctrl as AiLabController
+    participant Svc as AiLabService
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (qwen2.5:7b)
+
+    User->>Ctrl: POST /api/ai/chat {"message": "..."}
+    Ctrl->>Svc: chat(message)
+    Svc->>CC: prompt().user(message).call().content()
+    CC->>Ollama: POST /api/chat (system + user messages)
+    Ollama-->>CC: ส่งข้อความคำตอบเต็มก้อนกลับเป็น JSON
+    CC-->>Svc: String reply
+    Svc-->>Ctrl: ChatResponse(model, reply, elapsedMs)
+    Ctrl-->>User: 200 OK JSON
+```
+
+### จุดอ้างอิงโค้ด
+- Controller: `AiLabController.chat(ChatRequest)`
+- Service: `AiLabService.chat(String)`
+
+---
+
+## 3. Showcase 2 — Real-Time Token Streaming ผ่าน SSE (`GET /api/ai/stream`)
+
+### เหมาะกับงานแบบไหน
+เหมาะกับหน้าแชตหรือคำตอบที่มีความยาว เพื่อให้ผู้ใช้เห็นข้อความไหลขึ้นจอทันทีทีละคำโดยไม่ต้องรอจอดำจนจบ
+
+### หลักการทำงานร่วมกับ Spring MVC + Java 21
+1. `AiLabService.streamChat()` เปลี่ยนจาก `.call()` เป็น `.stream().content()` เพื่อรับกระแส Token แบบ Reactive (`Flux<String>`)
+2. `AiLabController.stream()` สร้าง `SseEmitter` และรันการ subscribe บน **Java 21 Virtual Thread** (`Executors.newVirtualThreadPerTaskExecutor()`)
+3. ห่อแต่ละ Token เป็น JSON `{"chunk": "..."}` ใต้ชื่ออีเวนต์ `token` เพื่อรักษาช่องว่างและการขึ้นบรรทัดใหม่ของ Markdown/Code ไม่ให้หายระหว่างส่งผ่าน SSE
+4. เมื่อโมเดลสร้างคำตอบจบ เซิร์ฟเวอร์ส่งอีเวนต์ `done` และปิดการเชื่อมต่ออย่างเรียบร้อย
+
+### แผนภาพลำดับการทำงาน (Sequence Diagram)
+
+```mermaid
+sequenceDiagram
+    actor Browser as เบราว์เซอร์ (EventSource)
+    participant Ctrl as AiLabController (SseEmitter)
+    participant VT as Java 21 Virtual Thread
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (stream=true)
+
+    Browser->>Ctrl: GET /api/ai/stream?message=...
+    Ctrl-->>Browser: HTTP 200 (text/event-stream)
+    Ctrl->>VT: สั่งรันงาน subscribe บน Virtual Thread
+    VT->>CC: prompt().user(message).stream().content()
+    CC->>Ollama: POST /api/chat (stream: true)
+
+    loop ทุกครั้งที่ Ollama สร้าง Token ใหม่
+        Ollama-->>CC: Token chunk
+        CC-->>VT: Flux onNext(chunk)
+        VT-->>Browser: event: token / data: {"chunk":"..."}
+    end
+
+    Ollama-->>CC: จบการสร้างคำตอบ
+    CC-->>VT: Flux onComplete()
+    VT-->>Browser: event: done / data: {"done":true}
+```
+
+---
+
+## 4. Showcase 3 — Structured Output แปลงเข้า Java 21 Record (`POST /api/ai/review`)
+
+### เหมาะกับงานแบบไหน
+ในงาน Production ข้อความอิสระจาก LLM นำไปประมวลผลต่อยาก เมธอด `.entity(ArchitectureReview.class)` ของ Spring AI จะสร้าง JSON Schema จาก Java 21 `record` แนบไปให้โมเดล แล้วแปลง JSON ที่ตอบกลับมาเป็น Java Object แบบ Type-safe ทันที
+
+### แผนภาพการแปลงข้อมูล (Transformation Flow)
+
+```mermaid
+flowchart LR
+    A["โจทย์สถาปัตยกรรม (ข้อความ)"] --> B["AiLabService.reviewArchitecture()"]
+    B --> C["Spring AI BeanOutputConverter"]
+    C -->|"สร้างคำสั่งบังคับ JSON Schema"| D["Prompt + Format Spec"]
+    D --> E["Ollama (qwen2.5:7b)"]
+    E -->|"ส่ง JSON ตาม Schema"| F["Spring AI / Jackson Deserializer"]
+    F --> G["Java 21 Record: ArchitectureReview"]
+    G --> H["REST JSON Response + การ์ดบน UI"]
+```
+
+### โครงสร้าง Java Record เป้าหมาย
+
+```mermaid
+classDiagram
+    class ArchitectureReview {
+        <<record>>
+        +String title
+        +String summary
+        +List~String~ strengths
+        +List~String~ risks
+        +List~String~ recommendedStack
+        +int complexityScore
+    }
+```
+
+---
+
+## 5. Showcase 4 — AI Agent + Tool Calling (`POST /api/ai/agent`)
+
+### เหมาะกับงานแบบไหน
+LLM ปกติไม่รู้เวลาปัจจุบัน ไม่เห็นสถานะ Microservices ในระบบ และอาจคำนวณเลขคลาดเคลื่อน การติด `@Tool` และ `@ToolParam` บนเมธอด Java ใน `DevOpsTools` ทำให้ `qwen2.5:7b` **ตัดสินใจเลือกเรียกเมธอด Java เองได้** รับผลลัพธ์จริงจากระบบ แล้วนำมาสรุปเป็นคำตอบที่แม่นยำ
+
+### เครื่องมือ Java ที่เปิดให้ AI ใช้งาน (`DevOpsTools`)
+1. `getCurrentBangkokTime()` — ดึงวันเวลาปัจจุบันโซน `Asia/Bangkok`
+2. `checkServiceHealth(serviceName)` — เช็กสถานะ, p95 latency และเวอร์ชันของ `payment-service`, `order-service`, `auth-service`, `kafka-broker`
+3. `lookupOrderStatus(orderId)` — ค้นหาสถานะคำสั่งซื้อ (`ORD-1001`, `ORD-1002`, `ORD-1003`)
+4. `calculateSlaDowntime(slaPercent)` — คำนวณเวลา Downtime ที่ยอมรับได้ต่อเดือนและต่อปีจากค่า SLA
+
+### แผนภาพลูปการเรียกเครื่องมือ (Multi-Turn Tool Calling Loop)
+
+```mermaid
+sequenceDiagram
+    actor User as ผู้ใช้งาน
+    participant Svc as AiLabService
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (qwen2.5:7b)
+    participant Tools as DevOpsTools (@Tool)
+
+    User->>Svc: เช็ก auth-service, ออเดอร์ ORD-1002 และ SLA 99.95%
+    Svc->>Tools: new DevOpsTools() (เก็บประวัติการเรียกต่อ Request)
+    Svc->>CC: prompt().user(msg).tools(tools).call()
+
+    Note over CC,Ollama: รอบที่ 1 - โมเดลวิเคราะห์และเลือกเครื่องมือที่จะเรียก
+    CC->>Ollama: คำถามผู้ใช้ + JSON Tool Definitions (4 เครื่องมือ)
+    Ollama-->>CC: ขอเรียก [checkServiceHealth, lookupOrderStatus, calculateSlaDowntime]
+
+    Note over CC,Tools: Spring AI รันเมธอด Java จริงให้อัตโนมัติ
+    CC->>Tools: checkServiceHealth("auth-service")
+    Tools-->>CC: DEGRADED (315ms)
+    CC->>Tools: lookupOrderStatus("ORD-1002")
+    Tools-->>CC: PROCESSING (12,500 บาท)
+    CC->>Tools: calculateSlaDowntime(99.95)
+    Tools-->>CC: 21.91 นาที/เดือน
+
+    Note over CC,Ollama: รอบที่ 2 - ส่งผลจริงให้โมเดลเรียบเรียงคำตอบ
+    CC->>Ollama: บทสนทนาเดิม + ผลลัพธ์จากทุกเครื่องมือ
+    Ollama-->>CC: คำตอบภาษาไทยที่อ้างอิงข้อมูลจริงครบถ้วน
+    CC-->>Svc: ข้อความสรุปสุดท้าย
+    Svc-->>User: AgentResponse(reply, invokedTools[], elapsedMs)
+```
+
+---
+
+## 6. แนวทางต่อยอดสู่ระบบจริง (Next Steps)
+
+| หัวข้อต่อยอด | ส่วนประกอบของ Spring AI ที่แนะนำ |
+| :--- | :--- |
+| **จำบทสนทนาต่อเนื่อง (Chat Memory)** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
+| **RAG (ถาม-ตอบจากเอกสาร PDF / Markdown)** | `OllamaEmbeddingModel` (`nomic-embed-text`) + `VectorStore` (`PgVector` / `Redis`) + `QuestionAnswerAdvisor` |
+| **สลับผู้ให้บริการ LLM** | เปลี่ยน Starter จาก Ollama ไป OpenAI / Vertex AI Gemini / Bedrock โดยคงโครง `ChatClient` เดิม |
+| **Observability** | Spring Boot Actuator + Micrometer AI Metrics (วัด Token และ Latency) |
+
+---
+
+> 🌐 [Read this document in English](./architecture.en.md) | [กลับหน้า README (ภาษาไทย)](../README.th.md)

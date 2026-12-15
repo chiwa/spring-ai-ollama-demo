@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spring AI + Ollama Showcase Lab · Thai Java Zone</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111b33;
+      --surface-2: #162340;
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #4ade80;
+      --cyan: #38bdf8;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --violet: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Prompt", system-ui, sans-serif;
+      background: radial-gradient(circle at top right, #172554 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .mono { font-family: "JetBrains Mono", monospace; }
+    .container { max-width: 980px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;
+      margin-bottom: 1.75rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.55rem; display: flex; align-items: center; gap: 0.6rem; }
+    .badge-spring {
+      background: rgba(74, 222, 128, 0.16); color: var(--green); border: 1px solid rgba(74, 222, 128, 0.4);
+      padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+    }
+    .subtitle { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      padding: 0.45rem 0.9rem; border-radius: 999px; font-size: 0.78rem;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .dot.err { background: var(--rose); box-shadow: 0 0 10px var(--rose); }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
+    .tab-btn {
+      padding: 0.6rem 1rem; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); font-family: inherit; font-size: 0.88rem;
+      font-weight: 600; cursor: pointer; transition: all 0.18s ease;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--cyan); }
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(74, 222, 128, 0.2), rgba(56, 189, 248, 0.2));
+      color: #fff; border-color: var(--green);
+    }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 1.35rem; box-shadow: 0 18px 40px rgba(2, 6, 23, 0.45);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .panel-title { margin: 0 0 0.25rem; font-size: 1.12rem; }
+    .panel-desc { margin: 0 0 1rem; color: var(--muted); font-size: 0.88rem; }
+    .presets { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.85rem; }
+    .preset {
+      padding: 0.32rem 0.7rem; border-radius: 999px; border: 1px solid rgba(56, 189, 248, 0.3);
+      background: rgba(56, 189, 248, 0.08); color: #bae6fd; font-size: 0.78rem;
+      font-family: inherit; cursor: pointer;
+    }
+    .preset:hover { background: rgba(56, 189, 248, 0.2); }
+    textarea {
+      width: 100%; min-height: 92px; padding: 0.85rem; border-radius: 12px;
+      background: #090f20; border: 1px solid var(--border); color: var(--text);
+      font-family: inherit; font-size: 0.94rem; resize: vertical;
+    }
+    textarea:focus { outline: none; border-color: var(--cyan); }
+    .actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.85rem; }
+    .btn {
+      padding: 0.65rem 1.35rem; border-radius: 10px; border: none; font-family: inherit;
+      font-size: 0.9rem; font-weight: 600; cursor: pointer;
+      background: linear-gradient(135deg, var(--green), var(--cyan)); color: #04101f;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .meta { font-size: 0.78rem; color: var(--muted); }
+    .output {
+      margin-top: 1.15rem; padding: 1.05rem; border-radius: 12px; background: #070d1c;
+      border: 1px solid var(--border); white-space: pre-wrap; line-height: 1.7;
+      min-height: 90px; font-size: 0.93rem;
+    }
+    .tool-list { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 1rem; }
+    .tool-badge {
+      padding: 0.3rem 0.65rem; border-radius: 8px; font-size: 0.76rem;
+      background: rgba(167, 139, 250, 0.14); border: 1px solid rgba(167, 139, 250, 0.4);
+      color: #ddd6fe;
+    }
+    .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; margin-top: 1rem; }
+    .review-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 0.95rem; }
+    .review-box h4 { margin: 0 0 0.5rem; font-size: 0.85rem; color: var(--cyan); }
+    .review-box ul { margin: 0; padding-left: 1.1rem; font-size: 0.86rem; color: var(--text); }
+    .score-pill {
+      display: inline-block; padding: 0.25rem 0.7rem; border-radius: 999px;
+      background: rgba(251, 191, 36, 0.15); border: 1px solid rgba(251, 191, 36, 0.45);
+      color: var(--amber); font-weight: 700; font-size: 0.82rem;
+    }
+    pre.json-raw {
+      margin-top: 0.85rem; padding: 0.9rem; border-radius: 10px; background: #060a16;
+      border: 1px solid var(--border); overflow-x: auto; font-size: 0.78rem; color: #93c5fd;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Spring AI + Ollama Lab <span class="badge-spring mono">Spring Boot 4.2 · Spring AI 2.1 · Java 21</span></h1>
+        <p class="subtitle">Local LLM Showcase: ChatClient · Streaming SSE · Structured Output · @Tool Agent</p>
+      </div>
+      <div class="status-pill mono" id="status-pill">
+        <span class="dot" id="status-dot"></span>
+        <span id="status-text">Checking Ollama...</span>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="chat">1. Basic Chat</button>
+      <button class="tab-btn" data-tab="stream">2. Streaming (SSE)</button>
+      <button class="tab-btn" data-tab="review">3. Structured Output (Record)</button>
+      <button class="tab-btn" data-tab="agent">4. Tool Calling (@Tool)</button>
+    </div>
+
+    <div class="card">
+      <!-- TAB 1: BASIC CHAT -->
+      <section class="panel active" id="panel-chat">
+        <h2 class="panel-title">1. Synchronous ChatClient <span class="mono" style="color:var(--cyan);font-size:0.8rem">POST /api/ai/chat</span></h2>
+        <p class="panel-desc">เรียก Local Ollama ผ่าน Spring AI ChatClient แบบตรงไปตรงมา พร้อมวัดเวลาประมวลผลจริง</p>
+        <div class="presets">
+          <button class="preset" data-target="chat-input">อธิบาย Java Virtual Threads แบบเข้าใจง่ายใน 4 ข้อ</button>
+          <button class="preset" data-target="chat-input">Kafka กับ RabbitMQ ต่างกันอย่างไร เลือกใช้อะไรดี</button>
+        </div>
+        <textarea id="chat-input">อธิบาย Java Virtual Threads แบบเข้าใจง่ายใน 4 ข้อ</textarea>
+        <div class="actions">
+          <button class="btn" id="btn-chat">Send Prompt</button>
+          <span class="meta mono" id="chat-meta"></span>
+        </div>
+        <div class="output" id="chat-output">พร้อมรับคำสั่ง...</div>
+      </section>
+
+      <!-- TAB 2: STREAMING SSE -->
+      <section class="panel" id="panel-stream">
+        <h2 class="panel-title">2. Token Streaming via SSE <span class="mono" style="color:var(--cyan);font-size:0.8rem">GET /api/ai/stream</span></h2>
+        <p class="panel-desc">รับคำตอบทีละ token แบบ Real-time ผ่าน Server-Sent Events (Java 21 Virtual Thread + Flux)</p>
+        <div class="presets">
+          <button class="preset" data-target="stream-input">เขียน Spring Boot REST Controller สั้นๆ พร้อมอธิบายทีละส่วน</button>
+          <button class="preset" data-target="stream-input">สรุปหลักการออกแบบ Idempotent API สำหรับระบบโอนเงิน</button>
+        </div>
+        <textarea id="stream-input">สรุปหลักการออกแบบ Idempotent API สำหรับระบบโอนเงิน</textarea>
+        <div class="actions">
+          <button class="btn" id="btn-stream">Start SSE Stream</button>
+          <span class="meta mono" id="stream-meta"></span>
+        </div>
+        <div class="output" id="stream-output">กดปุ่ม Start SSE Stream เพื่อดูข้อความไหลมาแบบสดๆ...</div>
+      </section>
+
+      <!-- TAB 3: STRUCTURED OUTPUT -->
+      <section class="panel" id="panel-review">
+        <h2 class="panel-title">3. Structured Output → Java Record <span class="mono" style="color:var(--cyan);font-size:0.8rem">POST /api/ai/review</span></h2>
+        <p class="panel-desc">บังคับให้ Ollama ตอบเป็น JSON ที่แปลงเข้า Java 21 Record (ArchitectureReview) อัตโนมัติด้วย .entity()</p>
+        <div class="presets">
+          <button class="preset" data-target="review-input">ระบบจองตั๋วคอนเสิร์ตที่รับโหลด 50,000 req/sec ใช้ Spring Boot, Kafka, Redis และ PostgreSQL</button>
+          <button class="preset" data-target="review-input">ระบบ eKYC และ NDID สำหรับธนาคารบน AWS EKS เชื่อมต่อ OAuth2 และ OpenID Connect</button>
+        </div>
+        <textarea id="review-input">ระบบจองตั๋วคอนเสิร์ตที่รับโหลด 50,000 req/sec ใช้ Spring Boot, Kafka, Redis และ PostgreSQL</textarea>
+        <div class="actions">
+          <button class="btn" id="btn-review">Generate ArchitectureReview Record</button>
+          <span class="meta mono" id="review-meta"></span>
+        </div>
+        <div id="review-visual"></div>
+        <pre class="json-raw mono" id="review-json" hidden></pre>
+      </section>
+
+      <!-- TAB 4: TOOL CALLING -->
+      <section class="panel" id="panel-agent">
+        <h2 class="panel-title">4. AI Agent with @Tool Calling <span class="mono" style="color:var(--cyan);font-size:0.8rem">POST /api/ai/agent</span></h2>
+        <p class="panel-desc">ให้ qwen2.5:7b ตัดสินใจเรียก Java Methods จริงใน DevOpsTools (เช็กเวลา, Service Health, Order Status, คำนวณ SLA)</p>
+        <div class="presets">
+          <button class="preset" data-target="agent-input">เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ที่ยอมรับได้ของ SLA 99.95% ให้หน่อย</button>
+          <button class="preset" data-target="agent-input">ตอนนี้กี่โมงแล้วที่กรุงเทพฯ แล้วช่วยเช็กสถานะ payment-service กับ kafka-broker ให้ที</button>
+        </div>
+        <textarea id="agent-input">เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ที่ยอมรับได้ของ SLA 99.95% ให้หน่อย</textarea>
+        <div class="actions">
+          <button class="btn" id="btn-agent">Run AI Agent</button>
+          <span class="meta mono" id="agent-meta"></span>
+        </div>
+        <div class="tool-list mono" id="agent-tools"></div>
+        <div class="output" id="agent-output">กดปุ่ม Run AI Agent เพื่อดูว่า LLM เรียก @Tool ตัวไหนบ้าง...</div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    // Presets
+    document.querySelectorAll(".preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById(btn.dataset.target).value = btn.textContent;
+      });
+    });
+
+    // Status probe
+    async function refreshStatus() {
+      const dot = document.getElementById("status-dot");
+      const text = document.getElementById("status-text");
+      try {
+        const res = await fetch("/api/ai/status");
+        const data = await res.json();
+        if (data.ollamaReachable && data.modelInstalled) {
+          dot.className = "dot ok";
+          text.textContent = `Ollama ONLINE · ${data.configuredModel}`;
+        } else if (data.ollamaReachable) {
+          dot.className = "dot";
+          text.textContent = `Ollama ONLINE · pulling ${data.configuredModel}...`;
+        } else {
+          dot.className = "dot err";
+          text.textContent = "Ollama OFFLINE";
+        }
+      } catch {
+        dot.className = "dot err";
+        text.textContent = "API Error";
+      }
+    }
+    refreshStatus();
+
+    // 1. Basic Chat
+    document.getElementById("btn-chat").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const out = document.getElementById("chat-output");
+      const meta = document.getElementById("chat-meta");
+      const message = document.getElementById("chat-input").value.trim();
+      if (!message) return;
+      btn.disabled = true;
+      out.textContent = "กำลังคิดคำตอบบน Local Ollama...";
+      meta.textContent = "";
+      try {
+        const res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message })
+        });
+        const data = await res.json();
+        out.textContent = data.reply || JSON.stringify(data, null, 2);
+        meta.textContent = `${data.model} · ${data.elapsedMs} ms`;
+      } catch (err) {
+        out.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // 2. Streaming SSE
+    let activeEs = null;
+    document.getElementById("btn-stream").addEventListener("click", (e) => {
+      const btn = e.currentTarget;
+      const out = document.getElementById("stream-output");
+      const meta = document.getElementById("stream-meta");
+      const message = document.getElementById("stream-input").value.trim();
+      if (!message) return;
+      if (activeEs) activeEs.close();
+
+      btn.disabled = true;
+      out.textContent = "";
+      const start = performance.now();
+      let tokens = 0;
+
+      const es = new EventSource("/api/ai/stream?message=" + encodeURIComponent(message));
+      activeEs = es;
+
+      es.addEventListener("token", (ev) => {
+        const payload = JSON.parse(ev.data);
+        out.textContent += payload.chunk;
+        tokens++;
+        meta.textContent = `streaming... ${tokens} chunks · ${Math.round(performance.now() - start)} ms`;
+      });
+
+      es.addEventListener("done", () => {
+        meta.textContent = `done · ${tokens} chunks · ${Math.round(performance.now() - start)} ms`;
+        es.close();
+        btn.disabled = false;
+      });
+
+      es.onerror = () => {
+        meta.textContent = "stream closed / error";
+        es.close();
+        btn.disabled = false;
+      };
+    });
+
+    // 3. Structured Output
+    document.getElementById("btn-review").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const visual = document.getElementById("review-visual");
+      const jsonEl = document.getElementById("review-json");
+      const meta = document.getElementById("review-meta");
+      const scenario = document.getElementById("review-input").value.trim();
+      if (!scenario) return;
+
+      btn.disabled = true;
+      visual.innerHTML = `<div class="output">กำลังวิเคราะห์สถาปัตยกรรมและ map เข้า Java Record...</div>`;
+      jsonEl.hidden = true;
+      const start = performance.now();
+      try {
+        const res = await fetch("/api/ai/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scenario })
+        });
+        const r = await res.json();
+        meta.textContent = `ArchitectureReview record · ${Math.round(performance.now() - start)} ms`;
+        visual.innerHTML = `
+          <div style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap">
+            <h3 style="margin:0">${r.title || "Architecture Review"}</h3>
+            <span class="score-pill mono">Complexity: ${r.complexityScore}/10</span>
+          </div>
+          <p style="color:var(--muted);margin:0.5rem 0 0">${r.summary || ""}</p>
+          <div class="review-grid">
+            <div class="review-box">
+              <h4>Strengths</h4>
+              <ul>${(r.strengths || []).map((x) => `<li>${x}</li>`).join("")}</ul>
+            </div>
+            <div class="review-box">
+              <h4 style="color:var(--rose)">Risks &amp; Bottlenecks</h4>
+              <ul>${(r.risks || []).map((x) => `<li>${x}</li>`).join("")}</ul>
+            </div>
+            <div class="review-box">
+              <h4 style="color:var(--green)">Recommended Stack</h4>
+              <ul>${(r.recommendedStack || []).map((x) => `<li>${x}</li>`).join("")}</ul>
+            </div>
+          </div>`;
+        jsonEl.textContent = JSON.stringify(r, null, 2);
+        jsonEl.hidden = false;
+      } catch (err) {
+        visual.innerHTML = `<div class="output">Error: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // 4. Tool Calling Agent
+    document.getElementById("btn-agent").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const out = document.getElementById("agent-output");
+      const toolsEl = document.getElementById("agent-tools");
+      const meta = document.getElementById("agent-meta");
+      const message = document.getElementById("agent-input").value.trim();
+      if (!message) return;
+
+      btn.disabled = true;
+      toolsEl.innerHTML = "";
+      out.textContent = "Agent กำลังวิเคราะห์และเรียกใช้งาน Java @Tool...";
+      meta.textContent = "";
+      try {
+        const res = await fetch("/api/ai/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message })
+        });
+        const data = await res.json();
+        meta.textContent = `${data.model} · ${(data.invokedTools || []).length} tool(s) · ${data.elapsedMs} ms`;
+        toolsEl.innerHTML = (data.invokedTools || [])
+          .map((t) => `<span class="tool-badge">⚙ ${t}</span>`)
+          .join("") || `<span class="meta">No Java tools needed for this prompt</span>`;
+        out.textContent = data.reply || JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

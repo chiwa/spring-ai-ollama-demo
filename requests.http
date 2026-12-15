@@ -1,0 +1,31 @@
+### 0. Check Ollama & Model Status
+GET http://localhost:8090/api/ai/status
+
+### 1. Basic Chat (ChatClient)
+POST http://localhost:8090/api/ai/chat
+Content-Type: application/json
+
+{
+  "message": "อธิบาย Java Virtual Threads แบบเข้าใจง่ายใน 3 ข้อ"
+}
+
+### 2. Streaming SSE (test with curl -N)
+# curl -N "http://localhost:8090/api/ai/stream?message=Summarize+Spring+AI+in+3+bullets"
+GET http://localhost:8090/api/ai/stream?message=Summarize%20Spring%20AI%20in%203%20bullets
+Accept: text/event-stream
+
+### 3. Structured Output -> Java 21 Record (ArchitectureReview)
+POST http://localhost:8090/api/ai/review
+Content-Type: application/json
+
+{
+  "scenario": "ระบบจองตั๋วคอนเสิร์ตที่รับโหลด 50,000 req/sec ใช้ Spring Boot, Kafka, Redis และ PostgreSQL"
+}
+
+### 4. AI Agent with @Tool Calling (DevOpsTools)
+POST http://localhost:8090/api/ai/agent
+Content-Type: application/json
+
+{
+  "message": "เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ของ SLA 99.95% ให้หน่อย"
+}

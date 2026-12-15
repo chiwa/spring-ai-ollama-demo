@@ -1,0 +1,216 @@
+# Architecture & Spring AI Showcase Deep-Dive
+
+> 🌐 **Language:** **English** | [อ่านเวอร์ชันภาษาไทย (Thai)](./architecture.th.md)
+> 🏠 **Home:** [README (English)](../README.md) | [README (ภาษาไทย)](../README.th.md)
+
+This document explains how **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21**, and **Local Ollama (`qwen2.5:7b`)** work together across all 4 showcases in this project.
+
+---
+
+## 1. End-to-End Component Architecture
+
+Spring AI decouples application business logic from the underlying LLM runtime through the fluent `ChatClient` abstraction. Because `spring-ai-starter-model-ollama` auto-configures `OllamaChatModel` from `application.yml`, swapping from local Ollama to OpenAI, Gemini, or Bedrock later requires configuration/dependency changes rather than rewriting service code.
+
+```mermaid
+flowchart TD
+    subgraph Client["Client Layer"]
+        UI["Web Lab UI (static/index.html)"]
+        HTTP["curl / IntelliJ requests.http"]
+    end
+
+    subgraph App["Spring Boot 4.2.0 Application (Port 8090 / Tomcat 11)"]
+        CTRL["AiLabController (REST & SSE)"]
+        SVC["AiLabService"]
+        CFG["AiConfig (ChatClient Bean + Default System Prompt)"]
+        CC["Spring AI ChatClient (2.1.0)"]
+        CONV["BeanOutputConverter (JSON Schema Mapper)"]
+        TOOLS["DevOpsTools (@Tool / @ToolParam Java Methods)"]
+    end
+
+    subgraph LocalAI["Local Inference Engine (Port 11434)"]
+        OLLAMA["Ollama Server (/api/chat, /api/tags)"]
+        MODEL["qwen2.5:7b (4-bit Quantized on Apple Metal GPU)"]
+    end
+
+    UI -->|"HTTP JSON / EventSource SSE"| CTRL
+    HTTP -->|"HTTP JSON / SSE"| CTRL
+    CTRL --> SVC
+    CFG -.->|"Configures"| CC
+    SVC --> CC
+    SVC -->|"Health Probe (/api/tags)"| OLLAMA
+    CC <-->|"Structured Schema"| CONV
+    CC <-->|"Autonomous Tool Loop"| TOOLS
+    CC -->|"POST /api/chat"| OLLAMA
+    OLLAMA --> MODEL
+```
+
+### Core Configuration (`AiConfig` + `application.yml`)
+- `application.yml` configures `spring.ai.ollama.base-url` (`http://localhost:11434`), `model` (`qwen2.5:7b`), and `temperature` (`0.4`).
+- `AiConfig.chatClient(ChatClient.Builder)` builds a shared `ChatClient` bean with a default bilingual system prompt so every showcase inherits consistent behavior.
+
+---
+
+## 2. Showcase 1 — Basic Synchronous Chat (`POST /api/ai/chat`)
+
+### Purpose
+Best for backend automation tasks where the full answer is needed before continuing (e.g., ticket classification, document summarization, translation, or async batch enrichment).
+
+### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Ctrl as AiLabController
+    participant Svc as AiLabService
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (qwen2.5:7b)
+
+    User->>Ctrl: POST /api/ai/chat {"message": "..."}
+    Ctrl->>Svc: chat(message)
+    Svc->>CC: prompt().user(message).call().content()
+    CC->>Ollama: POST /api/chat (system + user messages)
+    Ollama-->>CC: Complete assistant message JSON
+    CC-->>Svc: String reply
+    Svc-->>Ctrl: ChatResponse(model, reply, elapsedMs)
+    Ctrl-->>User: 200 OK JSON
+```
+
+### Key Code
+- Controller: `AiLabController.chat(ChatRequest)`
+- Service: `AiLabService.chat(String)`
+
+---
+
+## 3. Showcase 2 — Real-Time Token Streaming via SSE (`GET /api/ai/stream`)
+
+### Purpose
+Eliminates perceived wait time for user-facing chat interfaces by emitting tokens immediately as Ollama generates them.
+
+### How It Works with Spring MVC + Java 21
+1. `AiLabService.streamChat()` switches `.call()` to `.stream().content()`, returning a Reactor `Flux<String>`.
+2. `AiLabController.stream()` creates an `SseEmitter` and dispatches subscription work onto a **Java 21 Virtual Thread** (`Executors.newVirtualThreadPerTaskExecutor()`).
+3. Each incoming token is wrapped inside JSON `{"chunk": "..."}` under event name `token` so leading spaces and newlines in Markdown/code blocks are never stripped by the SSE parser.
+4. When the `Flux` completes, the server sends a final `done` event and closes the `SseEmitter`.
+
+### Sequence Diagram
+
+```mermaid
+sequenceDiagram
+    actor Browser as Browser (EventSource)
+    participant Ctrl as AiLabController (SseEmitter)
+    participant VT as Java 21 Virtual Thread
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (stream=true)
+
+    Browser->>Ctrl: GET /api/ai/stream?message=...
+    Ctrl-->>Browser: HTTP 200 (text/event-stream)
+    Ctrl->>VT: Execute stream subscription
+    VT->>CC: prompt().user(message).stream().content()
+    CC->>Ollama: POST /api/chat (stream: true)
+
+    loop For each generated token
+        Ollama-->>CC: Token chunk
+        CC-->>VT: Flux onNext(chunk)
+        VT-->>Browser: event: token / data: {"chunk":"..."}
+    end
+
+    Ollama-->>CC: Stream complete
+    CC-->>VT: Flux onComplete()
+    VT-->>Browser: event: done / data: {"done":true}
+```
+
+---
+
+## 4. Showcase 3 — Structured Output to Java 21 Record (`POST /api/ai/review`)
+
+### Purpose
+Free-form LLM text is fragile to parse in enterprise services. Spring AI's `.entity(ArchitectureReview.class)` enforces a strict JSON schema derived from a Java 21 `record`, converting the model output directly into type-safe Java objects ready for persistence, validation, or downstream APIs.
+
+### Transformation Flow
+
+```mermaid
+flowchart LR
+    A["Architecture Scenario (Text)"] --> B["AiLabService.reviewArchitecture()"]
+    B --> C["Spring AI BeanOutputConverter"]
+    C -->|"Generates JSON Schema Instructions"| D["Prompt + Format Spec"]
+    D --> E["Ollama (qwen2.5:7b)"]
+    E -->|"Strict JSON Payload"| F["Spring AI / Jackson Deserializer"]
+    F --> G["Java 21 Record: ArchitectureReview"]
+    G --> H["REST JSON Response + UI Cards"]
+```
+
+### Target Java Record Schema
+
+```mermaid
+classDiagram
+    class ArchitectureReview {
+        <<record>>
+        +String title
+        +String summary
+        +List~String~ strengths
+        +List~String~ risks
+        +List~String~ recommendedStack
+        +int complexityScore
+    }
+```
+
+---
+
+## 5. Showcase 4 — Autonomous Tool Calling Agent (`POST /api/ai/agent`)
+
+### Purpose
+LLMs do not have access to live clocks, internal microservice health, order databases, or guaranteed exact arithmetic. By annotating ordinary Java methods with `@Tool` and `@ToolParam` inside `DevOpsTools`, Spring AI allows the local `qwen2.5:7b` model to decide **which Java methods to call**, pass typed arguments, receive real results, and synthesize a final grounded answer.
+
+### Available Java Tools (`DevOpsTools`)
+1. `getCurrentBangkokTime()` — Returns live `Asia/Bangkok` timestamp.
+2. `checkServiceHealth(serviceName)` — Returns status, p95 latency, version, and notes for `payment-service`, `order-service`, `auth-service`, `kafka-broker`.
+3. `lookupOrderStatus(orderId)` — Looks up order records (`ORD-1001`, `ORD-1002`, `ORD-1003`).
+4. `calculateSlaDowntime(slaPercent)` — Calculates exact allowed downtime in minutes per month and year.
+
+### Multi-Turn Tool Execution Loop
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Svc as AiLabService
+    participant CC as Spring AI ChatClient
+    participant Ollama as Ollama (qwen2.5:7b)
+    participant Tools as DevOpsTools (@Tool)
+
+    User->>Svc: Check auth-service, ORD-1002, and 99.95% SLA downtime
+    Svc->>Tools: new DevOpsTools() (per-request call recorder)
+    Svc->>CC: prompt().user(msg).tools(tools).call()
+
+    Note over CC,Ollama: Round 1 - Model decides which tools to call
+    CC->>Ollama: User prompt + JSON Tool Definitions (4 tools)
+    Ollama-->>CC: tool_calls: [checkServiceHealth, lookupOrderStatus, calculateSlaDowntime]
+
+    Note over CC,Tools: Spring AI executes real Java methods automatically
+    CC->>Tools: checkServiceHealth("auth-service")
+    Tools-->>CC: DEGRADED (315ms)
+    CC->>Tools: lookupOrderStatus("ORD-1002")
+    Tools-->>CC: PROCESSING (12,500 THB)
+    CC->>Tools: calculateSlaDowntime(99.95)
+    Tools-->>CC: 21.91 min/month
+
+    Note over CC,Ollama: Round 2 - Model synthesizes grounded answer
+    CC->>Ollama: Original conversation + Tool results
+    Ollama-->>CC: Grounded natural-language answer
+    CC-->>Svc: Final reply
+    Svc-->>User: AgentResponse(reply, invokedTools[], elapsedMs)
+```
+
+---
+
+## 6. Next Steps for Production Evolution
+
+| Extension | Recommended Spring AI Building Block |
+| :--- | :--- |
+| **Multi-turn Conversation Memory** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
+| **RAG (Chat with PDFs / Docs)** | `OllamaEmbeddingModel` (`nomic-embed-text`) + `VectorStore` (`PgVector` / `Redis`) + `QuestionAnswerAdvisor` |
+| **Provider Portability** | Swap `spring-ai-starter-model-ollama` to OpenAI / Vertex AI Gemini / Bedrock with minimal code changes |
+| **Observability** | Spring Boot Actuator + Micrometer AI token/latency metrics |
+
+---
+
+> 🌐 [อ่านเอกสารนี้เป็นภาษาไทย (Thai Version)](./architecture.th.md) | [Back to README (EN)](../README.md)
