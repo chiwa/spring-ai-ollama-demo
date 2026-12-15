@@ -3,7 +3,7 @@
 > 🌐 **Language:** **English** | [อ่านเวอร์ชันภาษาไทย (Thai)](./architecture.th.md)
 > 🏠 **Home:** [README (English)](../README.md) | [README (ภาษาไทย)](../README.th.md)
 
-This document explains how **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21**, and **Local Ollama (`qwen2.5:7b`)** work together across all 4 showcases in this project.
+This document explains how **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21**, and **Local Ollama (`qwen2.5:7b` + `bge-m3`)** work together across all **8 showcases** in this project.
 
 ---
 
@@ -240,11 +240,80 @@ flowchart TD
 
 ---
 
-## 7. Next Steps for Production Evolution
+## 7. Showcase 6 — Multi-Turn Chat Memory (`POST /api/ai/memory/chat`)
+
+### Purpose
+Standard LLM calls are stateless. `ChatMemoryService` attaches Spring AI's `MessageChatMemoryAdvisor` backed by `MessageWindowChatMemory` (keeping the last 10 messages per `conversationId`), enabling natural follow-up questions like *"How do we mitigate the risks you just mentioned?"* while keeping different sessions cleanly isolated.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Svc as ChatMemoryService
+    participant Adv as MessageChatMemoryAdvisor
+    participant Mem as MessageWindowChatMemory (Window=10)
+    participant Ollama as Ollama (qwen2.5:7b)
+
+    User->>Svc: Turn 1 (session=s1): "List 3 Kafka payment risks"
+    Svc->>Adv: prompt().user(msg).advisors(CONVERSATION_ID=s1)
+    Adv->>Mem: Load history(s1) -> []
+    Adv->>Ollama: System + Turn 1
+    Ollama-->>Adv: Reply 1 (3 Kafka risks)
+    Adv->>Mem: Save User 1 + Assistant 1
+    Svc-->>User: Reply 1 (historySize=2)
+
+    User->>Svc: Turn 2 (session=s1): "How do we prevent those risks?"
+    Svc->>Adv: prompt().user(msg).advisors(CONVERSATION_ID=s1)
+    Adv->>Mem: Load history(s1) -> [User 1, Assistant 1]
+    Adv->>Ollama: System + History + Turn 2
+    Ollama-->>Adv: Contextual mitigations for Reply 1 risks
+    Adv->>Mem: Save User 2 + Assistant 2
+    Svc-->>User: Reply 2 (historySize=4)
+```
+
+---
+
+## 8. Showcase 7 — Input, Grounding & Output Guardrails (`POST /api/ai/guardrails`)
+
+### Purpose
+Production enterprise AI endpoints need explicit, auditable defense-in-depth checks before and after invoking an LLM. `GuardrailService` runs 5 transparent checks and reports the exact `PASS`/`FAIL` status and `blockedStage` (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`).
+
+```mermaid
+flowchart TD
+    Q["User Question"] --> G1{"1. MaxLengthGuard (<= 1000 chars)"}
+    G1 -->|"FAIL"| B1["Blocked at INPUT"]
+    G1 -->|"PASS"| G2{"2. PromptInjectionGuard (EN & TH Patterns)"}
+    G2 -->|"FAIL"| B1
+    G2 -->|"PASS"| G3{"3. SensitiveDataGuard (API Keys / Cards / IDs)"}
+    G3 -->|"FAIL"| B1
+    G3 -->|"PASS"| G4{"4. DocumentEvidenceGuard (Local RAG)"}
+    G4 -->|"No Evidence"| B2["Refused at RETRIEVAL (No Guessing)"]
+    G4 -->|"Grounded"| G5{"5. OutputLeakageGuard"}
+    G5 -->|"FAIL"| B3["Withheld at OUTPUT"]
+    G5 -->|"PASS"| OK["Allowed Response + Citations + Audit Checks"]
+```
+
+---
+
+## 9. Showcase 8 — Automated AI Evaluation Suite (`POST /api/ai/eval/run`)
+
+### Purpose
+Prevents silent quality regressions when changing models, prompts, chunking strategies, or similarity thresholds. `AiEvaluationService` executes 5 golden test cases (4 grounded engineering Q&As + 1 out-of-scope refusal test) and scores **Citation Accuracy**, **Groundedness / Refusal Match**, **Fact Keyword Coverage (%)**, and **Latency (`ms`)**.
+
+```mermaid
+flowchart LR
+    CASES["5 Golden Eval Cases (4 In-Scope + 1 Refusal)"] --> LOOP["AiEvaluationService.runSuite()"]
+    LOOP --> RAG["RagKnowledgeBaseService.ask()"]
+    RAG --> SCORE["Score Citation Hit + Grounding Match + Fact Coverage + Latency"]
+    SCORE --> KPI["EvalSummaryResponse (Pass Rate %, Avg Coverage %, Avg Latency ms)"]
+```
+
+---
+
+## 10. Next Steps for Production Evolution
 
 | Extension | Recommended Spring AI Building Block |
 | :--- | :--- |
-| **Multi-turn Conversation Memory** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
+| **Persistent Chat Memory** | Swap `InMemoryChatMemoryRepository` to JDBC / Redis-backed `ChatMemoryRepository` |
 | **Persistent Production Vector Store** | Swap `SimpleVectorStore` to `PgVectorStore`, `RedisVectorStore`, or `QdrantVectorStore` |
 | **Provider Portability** | Swap `spring-ai-starter-model-ollama` to OpenAI / Vertex AI Gemini / Bedrock with minimal code changes |
 | **Observability** | Spring Boot Actuator + Micrometer AI token/latency metrics |

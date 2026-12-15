@@ -3,7 +3,7 @@
 > 🌐 **ภาษา / Language:** [Read in English](./architecture.en.md) | **ภาษาไทย (Thai)**
 > 🏠 **หน้าหลัก:** [README (ภาษาไทย)](../README.th.md) | [README (English)](../README.md)
 
-เอกสารนี้อธิบายการทำงานเบื้องหลังของ **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21** และ **Local Ollama (`qwen2.5:7b`)** ครบทั้ง 4 Showcase พร้อมแผนภาพ Mermaid สำหรับศึกษาและต่อยอดสู่ Production
+เอกสารนี้อธิบายการทำงานเบื้องหลังของ **Spring Boot 4.2.0**, **Spring AI 2.1.0**, **Java 21** และ **Local Ollama (`qwen2.5:7b` + `bge-m3`)** ครบทั้ง **8 Showcase** พร้อมแผนภาพ Mermaid สำหรับศึกษาและต่อยอดสู่ Production
 
 ---
 
@@ -240,11 +240,80 @@ flowchart TD
 
 ---
 
-## 7. แนวทางต่อยอดสู่ระบบจริง (Next Steps)
+## 7. Showcase 6 — Chat Memory จำบริบทข้ามคำถาม (`POST /api/ai/memory/chat`)
+
+### เหมาะกับงานแบบไหน
+การเรียก LLM ปกติเป็น Stateless ไม่จำคำถามก่อนหน้า `ChatMemoryService` ใช้ `MessageChatMemoryAdvisor` คู่กับ `MessageWindowChatMemory` (เก็บย้อนหลัง 10 ข้อความต่อ `conversationId`) ทำให้ผู้ใช้ถามต่อยอดเช่น *"แล้วข้อเสี่ยงที่พูดถึงเมื่อกี้ ป้องกันยังไง?"* ได้อย่างเป็นธรรมชาติโดยแยก Session ไม่ปนกัน
+
+```mermaid
+sequenceDiagram
+    actor User as ผู้ใช้งาน
+    participant Svc as ChatMemoryService
+    participant Adv as MessageChatMemoryAdvisor
+    participant Mem as MessageWindowChatMemory (Window=10)
+    participant Ollama as Ollama (qwen2.5:7b)
+
+    User->>Svc: รอบ 1 (session=s1): "สรุปความเสี่ยง Kafka ในระบบ Payment 3 ข้อ"
+    Svc->>Adv: prompt().user(msg).advisors(CONVERSATION_ID=s1)
+    Adv->>Mem: โหลดประวัติ(s1) -> []
+    Adv->>Ollama: System + คำถามรอบ 1
+    Ollama-->>Adv: คำตอบรอบ 1 (ความเสี่ยง 3 ข้อ)
+    Adv->>Mem: บันทึก User 1 + Assistant 1
+    Svc-->>User: คำตอบรอบ 1 (historySize=2)
+
+    User->>Svc: รอบ 2 (session=s1): "แล้วข้อเสี่ยงที่พูดถึงเมื่อกี้ ป้องกันยังไง?"
+    Svc->>Adv: prompt().user(msg).advisors(CONVERSATION_ID=s1)
+    Adv->>Mem: โหลดประวัติ(s1) -> [User 1, Assistant 1]
+    Adv->>Ollama: System + ประวัติเดิม + คำถามรอบ 2
+    Ollama-->>Adv: วิธีป้องกันที่ตรงกับความเสี่ยงในรอบ 1
+    Adv->>Mem: บันทึก User 2 + Assistant 2
+    Svc-->>User: คำตอบรอบ 2 (historySize=4)
+```
+
+---
+
+## 8. Showcase 7 — Input, Grounding & Output Guardrails (`POST /api/ai/guardrails`)
+
+### เหมาะกับงานแบบไหน
+ในงานองค์กรจริงจำเป็นต้องมีด่านตรวจที่ชัดเจนและตรวจสอบย้อนหลังได้ทั้งก่อนและหลังเรียก LLM โดย `GuardrailService` ตรวจ 5 กฎเป็นลำดับ และรายงานผล `PASS`/`FAIL` พร้อมจุดที่บล็อก (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`)
+
+```mermaid
+flowchart TD
+    Q["คำถามผู้ใช้"] --> G1{"1. MaxLengthGuard (<= 1000 ตัวอักษร)"}
+    G1 -->|"FAIL"| B1["บล็อกที่ด่าน INPUT"]
+    G1 -->|"PASS"| G2{"2. PromptInjectionGuard (ตรวจรูปแบบไทย & อังกฤษ)"}
+    G2 -->|"FAIL"| B1
+    G2 -->|"PASS"| G3{"3. SensitiveDataGuard (กัน API Key / เลขบัตร / บัตร ปชช.)"}
+    G3 -->|"FAIL"| B1
+    G3 -->|"PASS"| G4{"4. DocumentEvidenceGuard (ค้นหลักฐานผ่าน Local RAG)"}
+    G4 -->|"ไม่พบหลักฐาน"| B2["ปฏิเสธที่ด่าน RETRIEVAL (ไม่เดาคำตอบ)"]
+    G4 -->|"พบหลักฐาน"| G5{"5. OutputLeakageGuard"}
+    G5 -->|"FAIL"| B3["ระงับที่ด่าน OUTPUT"]
+    G5 -->|"PASS"| OK["ส่งคำตอบ + เอกสารอ้างอิง + ผลตรวจครบทุกด่าน"]
+```
+
+---
+
+## 9. Showcase 8 — AI Evaluation ชุดทดสอบคุณภาพอัตโนมัติ (`POST /api/ai/eval/run`)
+
+### เหมาะกับงานแบบไหน
+ช่วยวัดคุณภาพเชิงตัวเลขเมื่อเปลี่ยนโมเดล ปรับ Prompt หรือปรับ Threshold โดย `AiEvaluationService` รันชุดคำถามมาตรฐาน 5 ข้อ (4 ข้อในขอบเขตเอกสาร + 1 ข้อนอกขอบเขตเพื่อทดสอบการปฏิเสธ) แล้วคำนวณ **Citation Hit**, **Groundedness / Refusal Match**, **Fact Keyword Coverage (%)** และ **Latency (`ms`)**
+
+```mermaid
+flowchart LR
+    CASES["Golden Eval Cases 5 ข้อ (4 ในเอกสาร + 1 นอกเอกสาร)"] --> LOOP["AiEvaluationService.runSuite()"]
+    LOOP --> RAG["RagKnowledgeBaseService.ask()"]
+    RAG --> SCORE["คำนวณ Citation Hit + Grounding + Fact Coverage + Latency"]
+    SCORE --> KPI["EvalSummaryResponse (Pass Rate %, Avg Coverage %, Avg Latency ms)"]
+```
+
+---
+
+## 10. แนวทางต่อยอดสู่ระบบจริง (Next Steps)
 
 | หัวข้อต่อยอด | ส่วนประกอบของ Spring AI ที่แนะนำ |
 | :--- | :--- |
-| **จำบทสนทนาต่อเนื่อง (Chat Memory)** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
+| **Chat Memory แบบ Persistent** | เปลี่ยน `InMemoryChatMemoryRepository` เป็น JDBC หรือ Redis `ChatMemoryRepository` |
 | **Vector Store ระดับ Production** | เปลี่ยนจาก `SimpleVectorStore` เป็น `PgVectorStore`, `RedisVectorStore` หรือ `QdrantVectorStore` |
 | **สลับผู้ให้บริการ LLM** | เปลี่ยน Starter จาก Ollama ไป OpenAI / Vertex AI Gemini / Bedrock โดยคงโครง `ChatClient` เดิม |
 | **Observability** | Spring Boot Actuator + Micrometer AI Metrics (วัด Token และ Latency) |
