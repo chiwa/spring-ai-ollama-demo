@@ -3,7 +3,7 @@
 > 🌐 **Language:** **English** | [ภาษาไทย (Thai)](./README.th.md)
 > 📐 **Architecture & Mermaid Deep-Dive:** [Architecture Guide (EN)](./docs/architecture.en.md) | [คู่มือสถาปัตยกรรม (TH)](./docs/architecture.th.md)
 
-A production-style **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0 + Ollama (`qwen2.5:7b`)** showcase running 100% locally with zero paid API keys.
+A production-style **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0 + Ollama (`qwen2.5:7b`)** showcase running **100% locally and offline** (zero paid API keys, zero external CDN or font requests in the Web UI).
 
 ---
 
@@ -41,7 +41,9 @@ flowchart LR
 | 1 | **Basic Chat** | `POST /api/ai/chat` | `chatClient.prompt().user(...).call().content()` | Clean synchronous LLM invocation with shared default system prompt |
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | Real-time token streaming via `Flux<String>`, Java 21 Virtual Threads & `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | Enforces JSON Schema and deserializes LLM output directly into a Java 21 `record` |
-| 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | LLM autonomously invokes real Java methods and synthesizes a final grounded answer |
+| 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | LLM autonomously invokes Java `@Tool` methods (live system clock + SLA math + in-memory **mock** service/order data) |
+
+> **Demo Data Note:** In `DevOpsTools`, `getCurrentBangkokTime()` reads the live local system clock and `calculateSlaDowntime()` performs exact SLA math, while `checkServiceHealth()` and `lookupOrderStatus()` intentionally use **hardcoded in-memory mock data** so the demo works self-contained offline without external databases or clusters.
 
 👉 See full sequence diagrams and internal flows in **[Architecture & Showcase Deep-Dive (EN)](./docs/architecture.en.md)** ([ฉบับภาษาไทย](./docs/architecture.th.md)).
 

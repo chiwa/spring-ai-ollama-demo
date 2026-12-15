@@ -13,8 +13,13 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 /**
- * Real Java methods exposed to the local Ollama model via Spring AI @Tool annotations.
+ * Java methods exposed to the local Ollama model via Spring AI @Tool annotations.
  * Instantiated per agent request to cleanly capture which tools the LLM chose to invoke.
+ *
+ * <p>Note: {@link #getCurrentBangkokTime()} reads the live system clock and
+ * {@link #calculateSlaDowntime(double)} computes exact SLA math, whereas
+ * {@link #checkServiceHealth(String)} and {@link #lookupOrderStatus(String)} return
+ * hardcoded in-memory mock data for self-contained offline demonstration.
  */
 public class DevOpsTools {
 
@@ -47,7 +52,7 @@ public class DevOpsTools {
         return now;
     }
 
-    @Tool(description = "Check health status, p95 latency, version, and notes of a backend microservice. Known services: payment-service, order-service, auth-service, kafka-broker.")
+    @Tool(description = "Check simulated (mock) health status, p95 latency, version, and notes of a demo backend microservice. Known mock services: payment-service, order-service, auth-service, kafka-broker.")
     public ServiceHealth checkServiceHealth(
             @ToolParam(description = "Microservice name, e.g. payment-service, order-service, auth-service, or kafka-broker")
             String serviceName
@@ -57,11 +62,11 @@ public class DevOpsTools {
                 normalized,
                 new ServiceHealth(normalized, "UNKNOWN", -1, "n/a", "Service not found. Available: " + String.join(", ", SERVICES.keySet()))
         );
-        record("checkServiceHealth(" + normalized + ") -> " + result.status() + " (" + result.p95LatencyMs() + "ms)");
+        record("checkServiceHealth(" + normalized + ") -> " + result.status() + " (" + result.p95LatencyMs() + "ms) [mock]");
         return result;
     }
 
-    @Tool(description = "Look up an e-commerce order status by order ID (e.g. ORD-1001, ORD-1002, ORD-1003).")
+    @Tool(description = "Look up a simulated (mock) e-commerce order status by order ID (e.g. ORD-1001, ORD-1002, ORD-1003).")
     public OrderRecord lookupOrderStatus(
             @ToolParam(description = "Order ID such as ORD-1001, ORD-1002, or ORD-1003")
             String orderId
@@ -71,7 +76,7 @@ public class DevOpsTools {
                 normalized,
                 new OrderRecord(normalized, "NOT_FOUND", 0.0, "THB", "No order matched ID " + normalized)
         );
-        record("lookupOrderStatus(" + normalized + ") -> " + result.status());
+        record("lookupOrderStatus(" + normalized + ") -> " + result.status() + " [mock]");
         return result;
     }
 

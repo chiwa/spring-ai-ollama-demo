@@ -159,13 +159,15 @@ classDiagram
 ## 5. Showcase 4 — Autonomous Tool Calling Agent (`POST /api/ai/agent`)
 
 ### Purpose
-LLMs do not have access to live clocks, internal microservice health, order databases, or guaranteed exact arithmetic. By annotating ordinary Java methods with `@Tool` and `@ToolParam` inside `DevOpsTools`, Spring AI allows the local `qwen2.5:7b` model to decide **which Java methods to call**, pass typed arguments, receive real results, and synthesize a final grounded answer.
+LLMs do not have access to live clocks, internal microservice health, order databases, or guaranteed exact arithmetic. By annotating ordinary Java methods with `@Tool` and `@ToolParam` inside `DevOpsTools`, Spring AI allows the local `qwen2.5:7b` model to decide **which Java methods to call**, pass typed arguments, receive deterministic tool outputs, and synthesize a final answer grounded in tool results.
 
 ### Available Java Tools (`DevOpsTools`)
-1. `getCurrentBangkokTime()` — Returns live `Asia/Bangkok` timestamp.
-2. `checkServiceHealth(serviceName)` — Returns status, p95 latency, version, and notes for `payment-service`, `order-service`, `auth-service`, `kafka-broker`.
-3. `lookupOrderStatus(orderId)` — Looks up order records (`ORD-1001`, `ORD-1002`, `ORD-1003`).
-4. `calculateSlaDowntime(slaPercent)` — Calculates exact allowed downtime in minutes per month and year.
+1. `getCurrentBangkokTime()` — **Live system clock**: returns the current `Asia/Bangkok` timestamp from the local JVM.
+2. `calculateSlaDowntime(slaPercent)` — **Real deterministic math**: calculates exact allowed downtime in minutes per month and year.
+3. `checkServiceHealth(serviceName)` — **Mock data (hardcoded in-memory)**: returns simulated status, p95 latency, version, and notes for demo services (`payment-service`, `order-service`, `auth-service`, `kafka-broker`).
+4. `lookupOrderStatus(orderId)` — **Mock data (hardcoded in-memory)**: returns simulated order records (`ORD-1001`, `ORD-1002`, `ORD-1003`).
+
+> **Presentation Transparency Note:** Service health and order lookups are intentionally mocked in memory so the demo stays 100% self-contained and offline. In production, simply replace the in-memory `Map` lookups inside `DevOpsTools` with real Spring Data repositories, Actuator/Prometheus probes, or `RestClient` calls.
 
 ### Multi-Turn Tool Execution Loop
 
@@ -185,17 +187,17 @@ sequenceDiagram
     CC->>Ollama: User prompt + JSON Tool Definitions (4 tools)
     Ollama-->>CC: tool_calls: [checkServiceHealth, lookupOrderStatus, calculateSlaDowntime]
 
-    Note over CC,Tools: Spring AI executes real Java methods automatically
+    Note over CC,Tools: Spring AI executes Java @Tool methods automatically
     CC->>Tools: checkServiceHealth("auth-service")
-    Tools-->>CC: DEGRADED (315ms)
+    Tools-->>CC: DEGRADED (315ms) [mock]
     CC->>Tools: lookupOrderStatus("ORD-1002")
-    Tools-->>CC: PROCESSING (12,500 THB)
+    Tools-->>CC: PROCESSING (12,500 THB) [mock]
     CC->>Tools: calculateSlaDowntime(99.95)
-    Tools-->>CC: 21.91 min/month
+    Tools-->>CC: 21.91 min/month (computed)
 
-    Note over CC,Ollama: Round 2 - Model synthesizes grounded answer
+    Note over CC,Ollama: Round 2 - Model synthesizes answer from tool outputs
     CC->>Ollama: Original conversation + Tool results
-    Ollama-->>CC: Grounded natural-language answer
+    Ollama-->>CC: Natural-language answer grounded in tool outputs
     CC-->>Svc: Final reply
     Svc-->>User: AgentResponse(reply, invokedTools[], elapsedMs)
 ```

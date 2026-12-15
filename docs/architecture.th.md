@@ -159,13 +159,15 @@ classDiagram
 ## 5. Showcase 4 — AI Agent + Tool Calling (`POST /api/ai/agent`)
 
 ### เหมาะกับงานแบบไหน
-LLM ปกติไม่รู้เวลาปัจจุบัน ไม่เห็นสถานะ Microservices ในระบบ และอาจคำนวณเลขคลาดเคลื่อน การติด `@Tool` และ `@ToolParam` บนเมธอด Java ใน `DevOpsTools` ทำให้ `qwen2.5:7b` **ตัดสินใจเลือกเรียกเมธอด Java เองได้** รับผลลัพธ์จริงจากระบบ แล้วนำมาสรุปเป็นคำตอบที่แม่นยำ
+LLM ปกติไม่รู้เวลาปัจจุบัน ไม่เห็นสถานะ Microservices ในระบบ และอาจคำนวณเลขคลาดเคลื่อน การติด `@Tool` และ `@ToolParam` บนเมธอด Java ใน `DevOpsTools` ทำให้ `qwen2.5:7b` **ตัดสินใจเลือกเรียกเมธอด Java เองได้** รับผลลัพธ์จากเครื่องมือฝั่ง Java แล้วนำมาสรุปเป็นคำตอบที่ตรงตามข้อมูลที่เครื่องมือคืนกลับมา
 
 ### เครื่องมือ Java ที่เปิดให้ AI ใช้งาน (`DevOpsTools`)
-1. `getCurrentBangkokTime()` — ดึงวันเวลาปัจจุบันโซน `Asia/Bangkok`
-2. `checkServiceHealth(serviceName)` — เช็กสถานะ, p95 latency และเวอร์ชันของ `payment-service`, `order-service`, `auth-service`, `kafka-broker`
-3. `lookupOrderStatus(orderId)` — ค้นหาสถานะคำสั่งซื้อ (`ORD-1001`, `ORD-1002`, `ORD-1003`)
-4. `calculateSlaDowntime(slaPercent)` — คำนวณเวลา Downtime ที่ยอมรับได้ต่อเดือนและต่อปีจากค่า SLA
+1. `getCurrentBangkokTime()` — **เวลาจริงจากเครื่อง (Live Clock)**: ดึงวันเวลาปัจจุบันโซน `Asia/Bangkok` จาก JVM
+2. `calculateSlaDowntime(slaPercent)` — **คำนวณจริง (Deterministic Math)**: คำนวณเวลา Downtime ที่ยอมรับได้ต่อเดือนและต่อปีจากค่า SLA
+3. `checkServiceHealth(serviceName)` — **ข้อมูลจำลอง (Mock Data ในหน่วยความจำ)**: คืนสถานะ, p95 latency และเวอร์ชันจำลองของ `payment-service`, `order-service`, `auth-service`, `kafka-broker`
+4. `lookupOrderStatus(orderId)` — **ข้อมูลจำลอง (Mock Data ในหน่วยความจำ)**: คืนสถานะคำสั่งซื้อจำลอง (`ORD-1001`, `ORD-1002`, `ORD-1003`)
+
+> **หมายเหตุสำหรับผู้ชม / การนำเสนอ:** ข้อมูลสุขภาพ Service และ Order เป็น **Mock Data** ที่เขียนค้างไว้ในโค้ดเพื่อให้รันเดโมแบบ Offline ได้ 100% โดยไม่ต้องต่อฐานข้อมูลหรือคลัสเตอร์จริง เมื่อนำขึ้น Production สามารถเปลี่ยนการอ่าน `Map` ใน `DevOpsTools` ไปเรียก Database Repository, Spring Boot Actuator หรือ REST API จริงได้ทันที
 
 ### แผนภาพลูปการเรียกเครื่องมือ (Multi-Turn Tool Calling Loop)
 
@@ -185,17 +187,17 @@ sequenceDiagram
     CC->>Ollama: คำถามผู้ใช้ + JSON Tool Definitions (4 เครื่องมือ)
     Ollama-->>CC: ขอเรียก [checkServiceHealth, lookupOrderStatus, calculateSlaDowntime]
 
-    Note over CC,Tools: Spring AI รันเมธอด Java จริงให้อัตโนมัติ
+    Note over CC,Tools: Spring AI รันเมธอด Java (@Tool) ให้อัตโนมัติ
     CC->>Tools: checkServiceHealth("auth-service")
-    Tools-->>CC: DEGRADED (315ms)
+    Tools-->>CC: DEGRADED (315ms) [mock]
     CC->>Tools: lookupOrderStatus("ORD-1002")
-    Tools-->>CC: PROCESSING (12,500 บาท)
+    Tools-->>CC: PROCESSING (12,500 บาท) [mock]
     CC->>Tools: calculateSlaDowntime(99.95)
-    Tools-->>CC: 21.91 นาที/เดือน
+    Tools-->>CC: 21.91 นาที/เดือน (คำนวณจริง)
 
-    Note over CC,Ollama: รอบที่ 2 - ส่งผลจริงให้โมเดลเรียบเรียงคำตอบ
+    Note over CC,Ollama: รอบที่ 2 - ส่งผลจากเครื่องมือให้โมเดลเรียบเรียงคำตอบ
     CC->>Ollama: บทสนทนาเดิม + ผลลัพธ์จากทุกเครื่องมือ
-    Ollama-->>CC: คำตอบภาษาไทยที่อ้างอิงข้อมูลจริงครบถ้วน
+    Ollama-->>CC: คำตอบภาษาไทยที่อ้างอิงผลจากเครื่องมือครบถ้วน
     CC-->>Svc: ข้อความสรุปสุดท้าย
     Svc-->>User: AgentResponse(reply, invokedTools[], elapsedMs)
 ```

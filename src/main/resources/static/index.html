@@ -4,9 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spring AI + Ollama Showcase Lab · Thai Java Zone</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #0b1120;
@@ -24,12 +21,12 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: "Prompt", system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Sukhumvit Set", "Thonburi", "Segoe UI", system-ui, sans-serif;
       background: radial-gradient(circle at top right, #172554 0%, var(--bg) 52%);
       color: var(--text);
       min-height: 100vh;
     }
-    .mono { font-family: "JetBrains Mono", monospace; }
+    .mono { font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace; }
     .container { max-width: 980px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
     header {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;
@@ -190,7 +187,7 @@
       <!-- TAB 4: TOOL CALLING -->
       <section class="panel" id="panel-agent">
         <h2 class="panel-title">4. AI Agent with @Tool Calling <span class="mono" style="color:var(--cyan);font-size:0.8rem">POST /api/ai/agent</span></h2>
-        <p class="panel-desc">ให้ qwen2.5:7b ตัดสินใจเรียก Java Methods จริงใน DevOpsTools (เช็กเวลา, Service Health, Order Status, คำนวณ SLA)</p>
+        <p class="panel-desc">ให้ qwen2.5:7b ตัดสินใจเรียกเมธอด Java ใน DevOpsTools (เช็กเวลาเครื่องจริง, คำนวณ SLA จริง, และเช็ก Service Health / Order Status จาก <strong>Mock Data</strong> สำหรับเดโม)</p>
         <div class="presets">
           <button class="preset" data-target="agent-input">เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ที่ยอมรับได้ของ SLA 99.95% ให้หน่อย</button>
           <button class="preset" data-target="agent-input">ตอนนี้กี่โมงแล้วที่กรุงเทพฯ แล้วช่วยเช็กสถานะ payment-service กับ kafka-broker ให้ที</button>

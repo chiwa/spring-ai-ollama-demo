@@ -81,7 +81,7 @@ public class AiLabService {
         String reply = chatClient.prompt()
                 .system("""
                         You are a helpful Backend & DevOps Operations AI Agent.
-                        Always use the provided Java tools to look up live time, service health, order status, or SLA downtime instead of guessing.
+                        Always use the provided Java tools to look up current system time, simulated (mock) service health, simulated (mock) order status, or SLA downtime instead of guessing.
                         Answer clearly in the same language as the user's request (Thai or English).
                         """)
                 .user(userMessage)

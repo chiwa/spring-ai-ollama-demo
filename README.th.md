@@ -3,7 +3,7 @@
 > 🌐 **ภาษา / Language:** [English](./README.md) | **ภาษาไทย (Thai)**
 > 📐 **เอกสารสถาปัตยกรรมและ Mermaid Diagrams:** [คู่มือสถาปัตยกรรม (TH)](./docs/architecture.th.md) | [Architecture Guide (EN)](./docs/architecture.en.md)
 
-โปรเจกต์ต้นแบบ **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0 + Ollama (`qwen2.5:7b`)** รัน Local LLM บนเครื่องตัวเอง 100% โดยไม่ต้องใช้ API Key เสียเงิน
+โปรเจกต์ต้นแบบ **Java 21 + Spring Boot 4.2.0 + Spring AI 2.1.0 + Ollama (`qwen2.5:7b`)** รัน **Local & Offline 100%** ทั้งตัวโมเดล AI และหน้า Web UI (ไม่ใช้ API Key เสียเงิน และไม่โหลดฟอนต์หรือสคริปต์จากภายนอก)
 
 ---
 
@@ -41,7 +41,9 @@ flowchart LR
 | 1 | **Basic Chat** | `POST /api/ai/chat` | `chatClient.prompt().user(...).call().content()` | ถาม-ตอบ, สรุปข้อความ, แปลภาษา หรือจัดหมวดหมู่ Ticket แบบ Synchronous |
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | สตรีมคำตอบทีละ Token แบบ Real-time ด้วย `Flux<String>` + Virtual Threads + `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | บังคับให้ LLM ตอบตาม JSON Schema แล้วแปลงเข้า Java 21 `record` อัตโนมัติ |
-| 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | ให้ LLM ตัดสินใจเรียก Java Method จริงเอง แล้วนำผลจริงมาสรุปคำตอบ |
+| 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | ให้ LLM ตัดสินใจเรียกเมธอด Java `@Tool` เอง (เวลาเครื่องจริง + คำนวณ SLA จริง + ข้อมูล **Mock Data** ของ service/order) |
+
+> **หมายเหตุเรื่องข้อมูลเดโม:** ใน `DevOpsTools` เมธอด `getCurrentBangkokTime()` อ่านเวลาจริงจากเครื่องและ `calculateSlaDowntime()` คำนวณตัวเลข SLA จริง ส่วน `checkServiceHealth()` และ `lookupOrderStatus()` เป็น **ข้อมูลจำลอง (Mock Data)** ที่เขียนไว้ในหน่วยความจำเพื่อให้รันเดโมแบบ Offline ได้ทันทีโดยไม่ต้องต่อฐานข้อมูลหรือคลัสเตอร์จริงครับ
 
 👉 อ่านคำอธิบายเชิงลึกพร้อม Mermaid Diagram ของทั้ง 4 Showcase ได้ที่ **[คู่มือสถาปัตยกรรม (ภาษาไทย)](./docs/architecture.th.md)** ([English Version](./docs/architecture.en.md))
 
