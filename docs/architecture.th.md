@@ -204,12 +204,48 @@ sequenceDiagram
 
 ---
 
-## 6. แนวทางต่อยอดสู่ระบบจริง (Next Steps)
+## 6. Showcase 5 — Local RAG ถามตอบจากเอกสารพร้อมอ้างอิง (`POST /api/ai/rag`)
+
+### เหมาะกับงานแบบไหน
+แทนที่จะยัดเอกสารทั้งหมดเข้า Prompt ทุกครั้ง **RAG (Retrieval-Augmented Generation)** จะแบ่งเอกสารตัวอย่างออกเป็นส่วนย่อย สร้าง Vector Embeddings ด้วยโมเดล **`bge-m3`** บน Ollama เก็บใน `SimpleVectorStore` ของ Spring AI แล้วดึงเฉพาะส่วนที่เกี่ยวข้องมาให้โมเดลตอบพร้อมอ้างอิง **ชื่อไฟล์, หัวข้อ และข้อความต้นฉบับ** หากไม่พบหลักฐานจะตอบตรงไปตรงมาว่าเอกสารไม่มีข้อมูลแทนการเดา
+
+### เอกสารตัวอย่างในระบบ (`classpath:docs/*.md`)
+- `payment-api-guide.md` — กฎ `Idempotency-Key`, รหัสข้อผิดพลาด `PAY-409` / `PAY-422` / `PAY-503`, Rate Limit และ Webhook HMAC
+- `incident-runbook.md` — คู่มือแก้ปัญหา `auth-service` latency เกิน 300ms, Kafka consumer lag, EKS OOMKilled และ SLA การ Escalate
+- `architecture-standards.md` — แนวทางใช้ Java 21 Virtual Threads, มาตรฐาน Kafka Retry/DLQ และกฎ Redis TTL
+
+### แผนภาพขั้นตอน Ingestion และ Grounded Query (RAG Flow)
+
+```mermaid
+flowchart TD
+    subgraph Ingestion["1. ขั้นตอนจัดทำดัชนีเอกสาร (Lazy Index ครั้งแรก)"]
+        DOCS["เอกสารตัวอย่าง (classpath:docs/*.md)"] --> SPLIT["แบ่งตามหัวข้อ Markdown (## Section + Metadata)"]
+        SPLIT --> EMB1["Ollama EmbeddingModel (bge-m3)"]
+        EMB1 --> VS["Spring AI SimpleVectorStore (In-Memory)"]
+    end
+
+    subgraph Query["2. ขั้นตอนค้นหาและตอบแบบมีหลักฐาน"]
+        Q["คำถามผู้ใช้ (ไทย / อังกฤษ)"] --> EMB2["แปลงคำถามเป็น Vector (bge-m3)"]
+        EMB2 --> SEARCH["Similarity Search (topK=3, threshold=0.45)"]
+        VS --> SEARCH
+        SEARCH --> CHECK{"พบข้อความที่เกี่ยวข้องหรือไม่?"}
+        CHECK -->|"ไม่พบ"| REFUSE["คืนค่า grounded=false (แจ้งว่าไม่พบข้อมูล ไม่เดา)"]
+        CHECK -->|"พบ"| PROMPT["แนบเฉพาะส่วนที่ค้นเจอ + กฎห้ามเดานอกเอกสาร"]
+        PROMPT --> LLM["Ollama ChatClient (qwen2.5:7b)"]
+        LLM --> VERIFY{"โมเดลแจ้ง [NO_EVIDENCE] หรือไม่?"}
+        VERIFY -->|"ใช่"| REFUSE
+        VERIFY -->|"ไม่ใช่"| ANS["RagResponse (grounded=true + คำตอบ + Citations[])"]
+    end
+```
+
+---
+
+## 7. แนวทางต่อยอดสู่ระบบจริง (Next Steps)
 
 | หัวข้อต่อยอด | ส่วนประกอบของ Spring AI ที่แนะนำ |
 | :--- | :--- |
 | **จำบทสนทนาต่อเนื่อง (Chat Memory)** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
-| **RAG (ถาม-ตอบจากเอกสาร PDF / Markdown)** | `OllamaEmbeddingModel` (`nomic-embed-text`) + `VectorStore` (`PgVector` / `Redis`) + `QuestionAnswerAdvisor` |
+| **Vector Store ระดับ Production** | เปลี่ยนจาก `SimpleVectorStore` เป็น `PgVectorStore`, `RedisVectorStore` หรือ `QdrantVectorStore` |
 | **สลับผู้ให้บริการ LLM** | เปลี่ยน Starter จาก Ollama ไป OpenAI / Vertex AI Gemini / Bedrock โดยคงโครง `ChatClient` เดิม |
 | **Observability** | Spring Boot Actuator + Micrometer AI Metrics (วัด Token และ Latency) |
 

@@ -17,6 +17,9 @@ flowchart LR
     CC -->|"HTTP /api/chat"| O["Local Ollama (Port 11434)"]
     O --> M["qwen2.5:7b (Apple Metal GPU)"]
     CC <-->|"วนลูปเรียก @Tool"| T["DevOpsTools (Java 21 Methods)"]
+    S --> RAG["RagKnowledgeBaseService"]
+    RAG <-->|"Embeddings (bge-m3)"| VS["SimpleVectorStore (เอกสารตัวอย่าง)"]
+    RAG --> CC
 ```
 
 ---
@@ -27,14 +30,14 @@ flowchart LR
 | :--- | :--- | :--- |
 | ภาษาและรันไทม์ | Java (Records + Virtual Threads) | Java 21 |
 | เว็บเฟรมเวิร์ก | Spring Boot (`spring-boot-starter-webmvc`) | 4.2.0 |
-| เฟรมเวิร์ก AI | Spring AI (`spring-ai-starter-model-ollama`) | 2.1.0 |
+| เฟรมเวิร์ก AI | Spring AI (`spring-ai-starter-model-ollama` + `spring-ai-vector-store`) | 2.1.0 |
 | รันโมเดลบนเครื่อง | Ollama | Local (`localhost:11434`) |
-| โมเดลเริ่มต้น | `qwen2.5:7b` (4-bit quantized) | ~4.7 GB |
+| โมเดลแชต & Embeddings | `qwen2.5:7b` (Chat) + `bge-m3` (Multilingual Embeddings) | Apple Metal GPU |
 | Build & Testing | Maven + JUnit + `spring-boot-starter-webmvc-test` | Maven 3.9+ |
 
 ---
 
-## สรุป 4 Showcase ใน Lab
+## สรุป 5 Showcase ใน Lab
 
 | # | Showcase | Endpoint | ความสามารถของ Spring AI ที่ใช้ | โจทย์จริงที่นำไปใช้ได้ |
 | :-: | :--- | :--- | :--- | :--- |
@@ -42,6 +45,7 @@ flowchart LR
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | สตรีมคำตอบทีละ Token แบบ Real-time ด้วย `Flux<String>` + Virtual Threads + `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | บังคับให้ LLM ตอบตาม JSON Schema แล้วแปลงเข้า Java 21 `record` อัตโนมัติ |
 | 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | ให้ LLM ตัดสินใจเรียกเมธอด Java `@Tool` เอง (เวลาเครื่องจริง + คำนวณ SLA จริง + ข้อมูล **Mock Data** ของ service/order) |
+| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | ค้นหาเฉพาะส่วนที่เกี่ยวข้องจากเอกสารตัวอย่าง ตอบพร้อมอ้างอิงชื่อไฟล์/หัวข้อ และปฏิเสธการเดาหากไม่พบหลักฐาน |
 
 > **หมายเหตุเรื่องข้อมูลเดโม:** ใน `DevOpsTools` เมธอด `getCurrentBangkokTime()` อ่านเวลาจริงจากเครื่องและ `calculateSlaDowntime()` คำนวณตัวเลข SLA จริง ส่วน `checkServiceHealth()` และ `lookupOrderStatus()` เป็น **ข้อมูลจำลอง (Mock Data)** ที่เขียนไว้ในหน่วยความจำเพื่อให้รันเดโมแบบ Offline ได้ทันทีโดยไม่ต้องต่อฐานข้อมูลหรือคลัสเตอร์จริงครับ
 
@@ -52,10 +56,11 @@ flowchart LR
 ## สิ่งที่ต้องเตรียมก่อนรัน
 
 1. **Java 21+** และ **Maven 3.9+**
-2. เปิด **Ollama** และดึงโมเดล `qwen2.5:7b`:
+2. เปิด **Ollama** และดึงโมเดล `qwen2.5:7b` กับ `bge-m3`:
    ```bash
    brew services start ollama
    ollama pull qwen2.5:7b
+   ollama pull bge-m3
    ```
 
 ## วิธีเริ่มต้นรันใช้งาน
@@ -95,6 +100,12 @@ curl -X POST http://localhost:8090/api/ai/review \
 curl -X POST http://localhost:8090/api/ai/agent \
   -H "Content-Type: application/json" \
   -d '{"message":"เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ของ SLA 99.95% ให้หน่อย"}'
+
+# 5. Local RAG (ถามตอบจากเอกสารตัวอย่างพร้อมอ้างอิง)
+curl http://localhost:8090/api/ai/rag/docs
+curl -X POST http://localhost:8090/api/ai/rag \
+  -H "Content-Type: application/json" \
+  -d '{"question":"ถ้า auth-service latency สูงเกิน 300ms ต้องแก้ตาม Runbook ยังไงบ้าง?"}'
 ```
 
 ---

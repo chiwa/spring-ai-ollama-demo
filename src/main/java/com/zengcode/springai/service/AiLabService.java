@@ -17,16 +17,19 @@ public class AiLabService {
 
     private final ChatClient chatClient;
     private final String activeModel;
+    private final String embeddingModel;
     private final String ollamaBaseUrl;
     private final RestClient ollamaHealthClient;
 
     public AiLabService(
             ChatClient chatClient,
             @Value("${spring.ai.ollama.chat.options.model:qwen2.5:7b}") String activeModel,
+            @Value("${spring.ai.ollama.embedding.options.model:bge-m3}") String embeddingModel,
             @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String ollamaBaseUrl
     ) {
         this.chatClient = chatClient;
         this.activeModel = activeModel;
+        this.embeddingModel = embeddingModel;
         this.ollamaBaseUrl = ollamaBaseUrl;
         this.ollamaHealthClient = RestClient.builder()
                 .baseUrl(ollamaBaseUrl)
@@ -113,6 +116,8 @@ public class AiLabService {
                     "baseUrl", ollamaBaseUrl,
                     "configuredModel", activeModel,
                     "modelInstalled", installedModels.stream().anyMatch(m -> m.startsWith(activeModel)),
+                    "embeddingModel", embeddingModel,
+                    "embeddingModelInstalled", installedModels.stream().anyMatch(m -> m.startsWith(embeddingModel)),
                     "installedModels", installedModels
             );
         } catch (Exception ex) {
@@ -121,6 +126,8 @@ public class AiLabService {
                     "baseUrl", ollamaBaseUrl,
                     "configuredModel", activeModel,
                     "modelInstalled", false,
+                    "embeddingModel", embeddingModel,
+                    "embeddingModelInstalled", false,
                     "error", ex.getMessage() == null ? "Cannot connect to Ollama" : ex.getMessage()
             );
         }

@@ -17,6 +17,9 @@ flowchart LR
     CC -->|"HTTP /api/chat"| O["Local Ollama (Port 11434)"]
     O --> M["qwen2.5:7b (Apple Metal GPU)"]
     CC <-->|"@Tool Execution Loop"| T["DevOpsTools (Java 21 Methods)"]
+    S --> RAG["RagKnowledgeBaseService"]
+    RAG <-->|"Embeddings (bge-m3)"| VS["SimpleVectorStore (Sample Docs)"]
+    RAG --> CC
 ```
 
 ---
@@ -27,14 +30,14 @@ flowchart LR
 | :--- | :--- | :--- |
 | Language & Runtime | Java (Records + Virtual Threads) | Java 21 |
 | Application Framework | Spring Boot (`spring-boot-starter-webmvc`) | 4.2.0 |
-| AI Abstraction | Spring AI (`spring-ai-starter-model-ollama`) | 2.1.0 |
+| AI Abstraction | Spring AI (`spring-ai-starter-model-ollama` + `spring-ai-vector-store`) | 2.1.0 |
 | Local LLM Engine | Ollama | Local (`localhost:11434`) |
-| Default Model | `qwen2.5:7b` (4-bit quantized) | ~4.7 GB |
+| Chat & Embedding Models | `qwen2.5:7b` (Chat) + `bge-m3` (Multilingual Embeddings) | Local Apple Metal GPU |
 | Build & Testing | Maven + JUnit + `spring-boot-starter-webmvc-test` | Maven 3.9+ |
 
 ---
 
-## The 4 Interactive Showcases
+## The 5 Interactive Showcases
 
 | # | Showcase | Endpoint | Spring AI Mechanism | What It Proves |
 | :-: | :--- | :--- | :--- | :--- |
@@ -42,6 +45,7 @@ flowchart LR
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | Real-time token streaming via `Flux<String>`, Java 21 Virtual Threads & `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | Enforces JSON Schema and deserializes LLM output directly into a Java 21 `record` |
 | 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | LLM autonomously invokes Java `@Tool` methods (live system clock + SLA math + in-memory **mock** service/order data) |
+| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | Retrieves only relevant doc chunks, answers with filename/section citations, and refuses to guess when evidence is missing |
 
 > **Demo Data Note:** In `DevOpsTools`, `getCurrentBangkokTime()` reads the live local system clock and `calculateSlaDowntime()` performs exact SLA math, while `checkServiceHealth()` and `lookupOrderStatus()` intentionally use **hardcoded in-memory mock data** so the demo works self-contained offline without external databases or clusters.
 
@@ -56,6 +60,7 @@ flowchart LR
    ```bash
    brew services start ollama
    ollama pull qwen2.5:7b
+   ollama pull bge-m3
    ```
 
 ## Quick Start
@@ -95,6 +100,12 @@ curl -X POST http://localhost:8090/api/ai/review \
 curl -X POST http://localhost:8090/api/ai/agent \
   -H "Content-Type: application/json" \
   -d '{"message":"Check auth-service health, lookup order ORD-1002, and calculate monthly downtime for 99.95% SLA"}'
+
+# 5. Local RAG (Docs Q&A with Citations & Grounded Refusal)
+curl http://localhost:8090/api/ai/rag/docs
+curl -X POST http://localhost:8090/api/ai/rag \
+  -H "Content-Type: application/json" \
+  -d '{"question":"How should we mitigate auth-service latency above 300ms according to the runbook?"}'
 ```
 
 ---

@@ -29,3 +29,22 @@ Content-Type: application/json
 {
   "message": "เช็กสถานะ auth-service กับ order ORD-1002 และคำนวณ downtime ของ SLA 99.95% ให้หน่อย"
 }
+
+### 5a. RAG Knowledge Base Summary
+GET http://localhost:8090/api/ai/rag/docs
+
+### 5b. RAG Q&A (In-Scope — Incident Runbook)
+POST http://localhost:8090/api/ai/rag
+Content-Type: application/json
+
+{
+  "question": "ถ้า auth-service latency สูงเกิน 300ms ต้องแก้ตาม Runbook ยังไงบ้าง?"
+}
+
+### 5c. RAG Q&A (Out-of-Scope — Must Refuse Instead of Guessing)
+POST http://localhost:8090/api/ai/rag
+Content-Type: application/json
+
+{
+  "question": "นโยบายเบิกค่าเดินทางไปต่างประเทศของบริษัทกำหนดวงเงินไว้เท่าไร?"
+}

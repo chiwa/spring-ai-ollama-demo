@@ -10,7 +10,10 @@ import com.zengcode.springai.controller.AiLabController;
 import com.zengcode.springai.model.AgentResponse;
 import com.zengcode.springai.model.ArchitectureReview;
 import com.zengcode.springai.model.ChatResponse;
+import com.zengcode.springai.model.RagCitation;
+import com.zengcode.springai.model.RagResponse;
 import com.zengcode.springai.service.AiLabService;
+import com.zengcode.springai.service.RagKnowledgeBaseService;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -28,6 +31,9 @@ class AiLabControllerTest {
 
     @MockitoBean
     private AiLabService aiLabService;
+
+    @MockitoBean
+    private RagKnowledgeBaseService ragKnowledgeBaseService;
 
     @Test
     void statusEndpointReturnsOllamaHealth() throws Exception {
@@ -94,5 +100,55 @@ class AiLabControllerTest {
                         .content("{\"message\":\"Check payment-service\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.invokedTools[0]").value("checkServiceHealth(payment-service) -> UP (42ms)"));
+    }
+
+    @Test
+    void ragDocsEndpointReturnsKnowledgeBaseSummary() throws Exception {
+        when(ragKnowledgeBaseService.getIndexSummary()).thenReturn(Map.of(
+                "indexed", true,
+                "embeddingModel", "bge-m3",
+                "totalChunks", 9,
+                "documents", List.of("architecture-standards.md", "incident-runbook.md", "payment-api-guide.md")
+        ));
+
+        mockMvc.perform(get("/api/ai/rag/docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.embeddingModel").value("bge-m3"))
+                .andExpect(jsonPath("$.totalChunks").value(9));
+    }
+
+    @Test
+    void ragEndpointReturnsGroundedCitationsAndRefusalCases() throws Exception {
+        when(ragKnowledgeBaseService.ask("How is PAY-409 handled?")).thenReturn(new RagResponse(
+                "qwen2.5:7b",
+                "bge-m3",
+                "PAY-409 indicates an in-flight duplicate Idempotency-Key. Retry after 2 seconds.",
+                true,
+                List.of(new RagCitation("payment-api-guide.md", "Error Codes & Retry Rules", 0.84, "PAY-409...")),
+                420
+        ));
+
+        mockMvc.perform(post("/api/ai/rag")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"How is PAY-409 handled?\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.grounded").value(true))
+                .andExpect(jsonPath("$.citations[0].source").value("payment-api-guide.md"));
+
+        when(ragKnowledgeBaseService.ask("What is the travel reimbursement limit?")).thenReturn(new RagResponse(
+                "qwen2.5:7b",
+                "bge-m3",
+                "No relevant evidence was found in the indexed sample documents.",
+                false,
+                List.of(),
+                95
+        ));
+
+        mockMvc.perform(post("/api/ai/rag")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"What is the travel reimbursement limit?\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.grounded").value(false))
+                .andExpect(jsonPath("$.citations").isEmpty());
     }
 }

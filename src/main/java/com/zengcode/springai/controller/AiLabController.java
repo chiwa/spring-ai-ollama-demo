@@ -5,7 +5,10 @@ import com.zengcode.springai.model.ArchitectureReview;
 import com.zengcode.springai.model.ArchitectureReviewRequest;
 import com.zengcode.springai.model.ChatRequest;
 import com.zengcode.springai.model.ChatResponse;
+import com.zengcode.springai.model.RagRequest;
+import com.zengcode.springai.model.RagResponse;
 import com.zengcode.springai.service.AiLabService;
+import com.zengcode.springai.service.RagKnowledgeBaseService;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.util.Map;
@@ -25,10 +28,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class AiLabController {
 
     private final AiLabService aiLabService;
+    private final RagKnowledgeBaseService ragService;
     private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
-    public AiLabController(AiLabService aiLabService) {
+    public AiLabController(AiLabService aiLabService, RagKnowledgeBaseService ragService) {
         this.aiLabService = aiLabService;
+        this.ragService = ragService;
     }
 
     @GetMapping("/status")
@@ -82,5 +87,15 @@ public class AiLabController {
     @PostMapping("/agent")
     public AgentResponse agent(@Valid @RequestBody ChatRequest request) {
         return aiLabService.runAgentWithTools(request.message());
+    }
+
+    @GetMapping("/rag/docs")
+    public Map<String, Object> ragDocs() {
+        return ragService.getIndexSummary();
+    }
+
+    @PostMapping("/rag")
+    public RagResponse rag(@Valid @RequestBody RagRequest request) {
+        return ragService.ask(request.question());
     }
 }

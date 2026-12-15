@@ -112,6 +112,36 @@
       margin-top: 0.85rem; padding: 0.9rem; border-radius: 10px; background: #060a16;
       border: 1px solid var(--border); overflow-x: auto; font-size: 0.78rem; color: #93c5fd;
     }
+    .kb-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+      margin-bottom: 0.9rem; font-size: 0.76rem; color: var(--muted);
+    }
+    .doc-pill {
+      padding: 0.2rem 0.55rem; border-radius: 6px; background: var(--surface-2);
+      border: 1px solid var(--border); color: #cbd5e1;
+    }
+    .grounded-badge {
+      display: inline-flex; align-items: center; gap: 0.35rem; margin-top: 0.95rem;
+      padding: 0.28rem 0.75rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    }
+    .grounded-ok {
+      background: rgba(74, 222, 128, 0.14); border: 1px solid rgba(74, 222, 128, 0.45); color: var(--green);
+    }
+    .grounded-no {
+      background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.45); color: var(--amber);
+    }
+    .citations-wrap { display: flex; flex-direction: column; gap: 0.7rem; margin-top: 1rem; }
+    .citation-card {
+      padding: 0.85rem 1rem; border-radius: 12px; background: var(--surface-2);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+    }
+    .citation-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem;
+      font-size: 0.78rem; color: var(--cyan); margin-bottom: 0.4rem;
+    }
+    .citation-excerpt {
+      margin: 0; font-size: 0.83rem; color: #cbd5e1; white-space: pre-wrap; line-height: 1.55;
+    }
   </style>
 </head>
 <body>
@@ -119,7 +149,7 @@
     <header>
       <div>
         <h1>Spring AI + Ollama Lab <span class="badge-spring mono">Spring Boot 4.2 · Spring AI 2.1 · Java 21</span></h1>
-        <p class="subtitle">Local LLM Showcase: ChatClient · Streaming SSE · Structured Output · @Tool Agent</p>
+        <p class="subtitle">Local Offline LLM Showcase: ChatClient · Streaming SSE · Structured Output · @Tool Agent · RAG</p>
       </div>
       <div class="status-pill mono" id="status-pill">
         <span class="dot" id="status-dot"></span>
@@ -132,6 +162,7 @@
       <button class="tab-btn" data-tab="stream">2. Streaming (SSE)</button>
       <button class="tab-btn" data-tab="review">3. Structured Output (Record)</button>
       <button class="tab-btn" data-tab="agent">4. Tool Calling (@Tool)</button>
+      <button class="tab-btn" data-tab="rag">5. RAG (Docs Q&amp;A)</button>
     </div>
 
     <div class="card">
@@ -200,6 +231,26 @@
         <div class="tool-list mono" id="agent-tools"></div>
         <div class="output" id="agent-output">กดปุ่ม Run AI Agent เพื่อดูว่า LLM เรียก @Tool ตัวไหนบ้าง...</div>
       </section>
+
+      <!-- TAB 5: RAG (DOCS Q&A WITH CITATIONS) -->
+      <section class="panel" id="panel-rag">
+        <h2 class="panel-title">5. Local RAG — ถามตอบจากเอกสารระบบพร้อมอ้างอิง <span class="mono" style="color:var(--cyan);font-size:0.8rem">POST /api/ai/rag</span></h2>
+        <p class="panel-desc">ค้นหาเฉพาะส่วนที่เกี่ยวข้องจากเอกสารตัวอย่างในโปรเจกต์ด้วย Ollama Embeddings (<span class="mono">bge-m3</span>) + <span class="mono">SimpleVectorStore</span> แล้วตอบพร้อมชื่อไฟล์/หัวข้ออ้างอิง (ถ้าไม่มีในเอกสารจะปฏิเสธแทนการเดา)</p>
+        <div class="kb-bar mono" id="rag-kb-bar">Loading indexed sample documents...</div>
+        <div class="presets">
+          <button class="preset" data-target="rag-input">ถ้า auth-service latency สูงเกิน 300ms ต้องแก้ตาม Runbook ยังไงบ้าง?</button>
+          <button class="preset" data-target="rag-input">Payment API จัดการ Idempotency-Key และ Error Code PAY-409 ยังไง?</button>
+          <button class="preset" data-target="rag-input">นโยบายเบิกค่าเดินทางไปต่างประเทศของบริษัทกำหนดวงเงินไว้เท่าไร? (ทดสอบไม่พบข้อมูล)</button>
+        </div>
+        <textarea id="rag-input">ถ้า auth-service latency สูงเกิน 300ms ต้องแก้ตาม Runbook ยังไงบ้าง?</textarea>
+        <div class="actions">
+          <button class="btn" id="btn-rag">Ask Knowledge Base</button>
+          <span class="meta mono" id="rag-meta"></span>
+        </div>
+        <div id="rag-status"></div>
+        <div class="output" id="rag-output">กดปุ่ม Ask Knowledge Base เพื่อค้นหาและตอบจากเอกสารตัวอย่างพร้อมแหล่งอ้างอิง...</div>
+        <div class="citations-wrap" id="rag-citations"></div>
+      </section>
     </div>
   </div>
 
@@ -228,9 +279,12 @@
       try {
         const res = await fetch("/api/ai/status");
         const data = await res.json();
-        if (data.ollamaReachable && data.modelInstalled) {
+        if (data.ollamaReachable && data.modelInstalled && data.embeddingModelInstalled) {
           dot.className = "dot ok";
-          text.textContent = `Ollama ONLINE · ${data.configuredModel}`;
+          text.textContent = `Ollama ONLINE · ${data.configuredModel} + ${data.embeddingModel}`;
+        } else if (data.ollamaReachable && data.modelInstalled) {
+          dot.className = "dot";
+          text.textContent = `Ollama ONLINE · ${data.configuredModel} (pulling ${data.embeddingModel}...)`;
         } else if (data.ollamaReachable) {
           dot.className = "dot";
           text.textContent = `Ollama ONLINE · pulling ${data.configuredModel}...`;
@@ -384,6 +438,75 @@
           .map((t) => `<span class="tool-badge">⚙ ${t}</span>`)
           .join("") || `<span class="meta">No Java tools needed for this prompt</span>`;
         out.textContent = data.reply || JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // 5. RAG Knowledge Base Summary & Query
+    async function loadRagDocs() {
+      const bar = document.getElementById("rag-kb-bar");
+      try {
+        const res = await fetch("/api/ai/rag/docs");
+        const data = await res.json();
+        const docs = (data.documents || []).map((d) => `<span class="doc-pill">${d}</span>`).join("");
+        const stateText = data.indexed ? `Indexed ${data.totalChunks} chunks` : "Ready (lazy index on first query)";
+        bar.innerHTML = `<span>KB (${data.embeddingModel}):</span> ${docs} <span>· ${stateText}</span>`;
+      } catch {
+        bar.textContent = "Could not load KB summary";
+      }
+    }
+    loadRagDocs();
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    document.getElementById("btn-rag").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const out = document.getElementById("rag-output");
+      const meta = document.getElementById("rag-meta");
+      const statusEl = document.getElementById("rag-status");
+      const citEl = document.getElementById("rag-citations");
+      const question = document.getElementById("rag-input").value.trim();
+      if (!question) return;
+
+      btn.disabled = true;
+      statusEl.innerHTML = "";
+      citEl.innerHTML = "";
+      out.textContent = "กำลังค้นหา Vector Store (bge-m3) และสรุปคำตอบจากเอกสาร...";
+      meta.textContent = "";
+
+      try {
+        const res = await fetch("/api/ai/rag", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const data = await res.json();
+        meta.textContent = `${data.chatModel} + ${data.embeddingModel} · ${(data.citations || []).length} citation(s) · ${data.elapsedMs} ms`;
+        statusEl.innerHTML = data.grounded
+          ? `<span class="grounded-badge grounded-ok mono">✓ GROUNDED IN SAMPLE DOCS</span>`
+          : `<span class="grounded-badge grounded-no mono">⚠ NOT FOUND IN DOCS (NO HALLUCINATION)</span>`;
+        out.textContent = data.answer || JSON.stringify(data, null, 2);
+        citEl.innerHTML = (data.citations || [])
+          .map(
+            (c, i) => `
+          <div class="citation-card">
+            <div class="citation-head mono">
+              <span>[${i + 1}] ${escapeHtml(c.source)} :: ${escapeHtml(c.section)}</span>
+              <span>similarity: ${c.score}</span>
+            </div>
+            <p class="citation-excerpt">${escapeHtml(c.excerpt)}</p>
+          </div>`
+          )
+          .join("");
+        loadRagDocs();
       } catch (err) {
         out.textContent = "Error: " + err.message;
       } finally {

@@ -204,12 +204,48 @@ sequenceDiagram
 
 ---
 
-## 6. Next Steps for Production Evolution
+## 6. Showcase 5 — Local RAG over Engineering Docs (`POST /api/ai/rag`)
+
+### Purpose
+Instead of stuffing entire manuals into every prompt (expensive, slow, and prone to distraction), **Retrieval-Augmented Generation (RAG)** chunks local documents, indexes them as vectors using Ollama's multilingual **`bge-m3`** embedding model inside Spring AI's `SimpleVectorStore`, retrieves only the top relevant excerpts per question, returns citations (`source`, `section`, `score`, `excerpt`), and explicitly **refuses to guess** when no evidence exists.
+
+### Bundled Sample Knowledge Base (`classpath:docs/*.md`)
+- `payment-api-guide.md` — Idempotency-Key rules, `PAY-409` / `PAY-422` / `PAY-503` retry policies, rate limits, webhook HMAC verification.
+- `incident-runbook.md` — `auth-service` latency > 300ms mitigation, Kafka consumer lag recovery, EKS OOMKilled sizing, P1 escalation SLA.
+- `architecture-standards.md` — Java 21 Virtual Threads guidelines, Kafka retry/DLQ naming, Redis TTL & PR checklist.
+
+### RAG Ingestion & Grounded Query Flow
+
+```mermaid
+flowchart TD
+    subgraph Ingestion["1. Lazy Indexing Pipeline (First Query)"]
+        DOCS["Sample Docs (classpath:docs/*.md)"] --> SPLIT["Markdown Section Splitter (## Headings + Metadata)"]
+        SPLIT --> EMB1["Ollama EmbeddingModel (bge-m3)"]
+        EMB1 --> VS["Spring AI SimpleVectorStore (In-Memory)"]
+    end
+
+    subgraph Query["2. Question & Grounded Answering"]
+        Q["User Question (TH / EN)"] --> EMB2["Embed Query (bge-m3)"]
+        EMB2 --> SEARCH["Similarity Search (topK=3, threshold=0.45)"]
+        VS --> SEARCH
+        SEARCH --> CHECK{"Relevant Chunks Found?"}
+        CHECK -->|"No"| REFUSE["Return grounded=false (Refuse Without Guessing)"]
+        CHECK -->|"Yes"| PROMPT["Inject Retrieved Chunks + Strict Grounding Rules"]
+        PROMPT --> LLM["Ollama ChatClient (qwen2.5:7b)"]
+        LLM --> VERIFY{"Model Returned [NO_EVIDENCE]?"}
+        VERIFY -->|"Yes"| REFUSE
+        VERIFY -->|"No"| ANS["RagResponse (grounded=true + Answer + Citations[])"]
+    end
+```
+
+---
+
+## 7. Next Steps for Production Evolution
 
 | Extension | Recommended Spring AI Building Block |
 | :--- | :--- |
 | **Multi-turn Conversation Memory** | `MessageChatMemoryAdvisor` + `ChatMemory` (In-Memory / JDBC / Redis) |
-| **RAG (Chat with PDFs / Docs)** | `OllamaEmbeddingModel` (`nomic-embed-text`) + `VectorStore` (`PgVector` / `Redis`) + `QuestionAnswerAdvisor` |
+| **Persistent Production Vector Store** | Swap `SimpleVectorStore` to `PgVectorStore`, `RedisVectorStore`, or `QdrantVectorStore` |
 | **Provider Portability** | Swap `spring-ai-starter-model-ollama` to OpenAI / Vertex AI Gemini / Bedrock with minimal code changes |
 | **Observability** | Spring Boot Actuator + Micrometer AI token/latency metrics |
 

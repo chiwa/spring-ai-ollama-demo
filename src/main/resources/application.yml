@@ -11,6 +11,14 @@ spring:
         options:
           model: ${OLLAMA_MODEL:qwen2.5:7b}
           temperature: 0.4
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:bge-m3}
+
+app:
+  rag:
+    top-k: 3
+    similarity-threshold: 0.45
 
 logging:
   level:
