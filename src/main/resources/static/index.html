@@ -745,22 +745,25 @@
       }
     });
 
-    // 8. AI Evaluation
+    // 8. AI Evaluation (Sequential Live Progress + Per-Case Run)
+    let goldenEvalCases = [];
+
     async function loadEvalCases() {
       const wrap = document.getElementById("eval-table-wrap");
       try {
         const res = await fetch("/api/ai/eval/cases");
-        const cases = await res.json();
+        goldenEvalCases = await res.json();
         wrap.innerHTML = `
           <table class="eval-table">
-            <thead><tr><th>ID</th><th>Category</th><th>Golden Question</th><th>Expected Source</th></tr></thead>
+            <thead><tr><th>ID</th><th>Category</th><th>Golden Question</th><th>Expected Source</th><th>Action</th></tr></thead>
             <tbody>
-              ${cases.map((c) => `
+              ${goldenEvalCases.map((c) => `
                 <tr>
                   <td class="mono">${escapeHtml(c.id)}</td>
                   <td>${escapeHtml(c.category)}</td>
                   <td>${escapeHtml(c.question)}</td>
                   <td class="mono">${escapeHtml(c.expectedSource)}</td>
+                  <td><button class="btn-outline mono" type="button" data-run-eval="${escapeHtml(c.id)}">Run</button></td>
                 </tr>`).join("")}
             </tbody>
           </table>`;
@@ -781,67 +784,90 @@
         </div>`;
       document.getElementById("eval-table-wrap").innerHTML = `
         <table class="eval-table">
-          <thead><tr><th>ID</th><th>Heuristic</th><th>Citation</th><th>Keyword Cov.</th><th>Latency</th><th>Question &amp; Preview</th></tr></thead>
+          <thead><tr><th>ID</th><th>Heuristic</th><th>Citation</th><th>Keyword Cov.</th><th>Latency</th><th>Question, Keywords &amp; Preview</th></tr></thead>
           <tbody>
-            ${(summary.results || []).map((r) => `
+            ${(summary.results || []).map((r) => {
+              const matched = (r.matchedKeywords || []).map((k) => `✓ ${escapeHtml(k)}`).join(" · ");
+              const missing = (r.missingKeywords || []).map((k) => `✕ ${escapeHtml(k)}`).join(" · ");
+              return `
               <tr>
                 <td class="mono">${escapeHtml(r.id)}</td>
                 <td class="mono ${r.heuristicPassed ? "pill-pass" : "pill-fail"}">${r.heuristicPassed ? "PASS" : "FAIL"}</td>
                 <td class="mono">${r.citationMatched ? "✓" : "✕"} ${escapeHtml(r.expectedSource)}</td>
                 <td class="mono">${escapeHtml(r.keywordCoveragePercent)}%</td>
                 <td class="mono">${escapeHtml(r.elapsedMs)} ms</td>
-                <td><div><strong>${escapeHtml(r.question)}</strong></div><div class="meta" style="margin-top:0.25rem">${escapeHtml(r.answerPreview)}</div></td>
-              </tr>`).join("")}
+                <td>
+                  <div><strong>${escapeHtml(r.question)}</strong></div>
+                  ${matched ? `<div class="meta mono" style="color:var(--green);margin-top:0.2rem">${matched}</div>` : ""}
+                  ${missing ? `<div class="meta mono" style="color:var(--rose);margin-top:0.15rem">${missing}</div>` : ""}
+                  <div class="meta" style="margin-top:0.25rem">${escapeHtml(r.answerPreview)}</div>
+                </td>
+              </tr>`;
+            }).join("")}
           </tbody>
         </table>`;
     }
 
-    document.getElementById("btn-eval-all").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
+    async function runEvalSequence(caseIds) {
+      const btnAll = document.getElementById("btn-eval-all");
+      const btnFast = document.getElementById("btn-eval-fast");
       const meta = document.getElementById("eval-meta");
-      btn.disabled = true;
-      meta.textContent = "Running 5 golden eval cases on local Ollama (may take 30–60s)...";
+      btnAll.disabled = true;
+      btnFast.disabled = true;
+
+      const results = [];
+      let disclaimer = "";
+      const suiteStart = performance.now();
+
       try {
-        const res = await fetch("/api/ai/eval/run", { method: "POST" });
-        const summary = await res.json();
-        renderEvalResults(summary);
-        meta.textContent = `Completed ${summary.passedCases}/${summary.totalCases} heuristic passed · ${summary.totalElapsedMs} ms`;
+        for (let i = 0; i < caseIds.length; i++) {
+          const cid = caseIds[i];
+          meta.textContent = `Running ${i + 1}/${caseIds.length}: ${cid} on local Ollama...`;
+          const res = await fetch("/api/ai/eval/run?caseId=" + encodeURIComponent(cid), { method: "POST" });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} on ${cid}`);
+          }
+          const part = await res.json();
+          if (part.evaluationDisclaimer) disclaimer = part.evaluationDisclaimer;
+          if (Array.isArray(part.results)) results.push(...part.results);
+
+          const passed = results.filter((x) => x.heuristicPassed).length;
+          const avgKw = Math.round((results.reduce((a, b) => a + b.keywordCoveragePercent, 0) / results.length) * 10) / 10;
+          const avgLat = Math.round(results.reduce((a, b) => a + b.elapsedMs, 0) / results.length);
+          renderEvalResults({
+            evaluationDisclaimer: disclaimer,
+            totalCases: results.length,
+            passedCases: passed,
+            heuristicPassRatePercent: Math.round((passed * 1000) / results.length) / 10,
+            avgKeywordCoveragePercent: avgKw,
+            avgLatencyMs: avgLat,
+            totalElapsedMs: Math.round(performance.now() - suiteStart),
+            results
+          });
+        }
+        const finalPassed = results.filter((x) => x.heuristicPassed).length;
+        meta.textContent = `Done: ${finalPassed}/${results.length} heuristic passed · ${((performance.now() - suiteStart) / 1000).toFixed(1)} s`;
       } catch (err) {
         meta.textContent = "Error: " + err.message;
       } finally {
-        btn.disabled = false;
+        btnAll.disabled = false;
+        btnFast.disabled = false;
       }
+    }
+
+    document.getElementById("btn-eval-all").addEventListener("click", () => {
+      const ids = goldenEvalCases.length ? goldenEvalCases.map((c) => c.id) : ["EVAL-01", "EVAL-02", "EVAL-03", "EVAL-04", "EVAL-05"];
+      runEvalSequence(ids);
     });
 
-    document.getElementById("btn-eval-fast").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      const meta = document.getElementById("eval-meta");
-      btn.disabled = true;
-      meta.textContent = "Running quick benchmark (EVAL-01 + EVAL-05)...";
-      try {
-        const [r1, r5] = await Promise.all([
-          fetch("/api/ai/eval/run?caseId=EVAL-01", { method: "POST" }).then((r) => r.json()),
-          fetch("/api/ai/eval/run?caseId=EVAL-05", { method: "POST" }).then((r) => r.json())
-        ]);
-        const results = [...(r1.results || []), ...(r5.results || [])];
-        const passed = results.filter((x) => x.heuristicPassed).length;
-        const avgKw = Math.round((results.reduce((a, b) => a + b.keywordCoveragePercent, 0) / results.length) * 10) / 10;
-        const avgLat = Math.round(results.reduce((a, b) => a + b.elapsedMs, 0) / results.length);
-        renderEvalResults({
-          evaluationDisclaimer: r1.evaluationDisclaimer || "",
-          totalCases: results.length,
-          passedCases: passed,
-          heuristicPassRatePercent: Math.round((passed * 1000) / results.length) / 10,
-          avgKeywordCoveragePercent: avgKw,
-          avgLatencyMs: avgLat,
-          totalElapsedMs: (r1.totalElapsedMs || 0) + (r5.totalElapsedMs || 0),
-          results
-        });
-        meta.textContent = `Quick run done: ${passed}/${results.length} heuristic passed`;
-      } catch (err) {
-        meta.textContent = "Error: " + err.message;
-      } finally {
-        btn.disabled = false;
+    document.getElementById("btn-eval-fast").addEventListener("click", () => {
+      runEvalSequence(["EVAL-01", "EVAL-05"]);
+    });
+
+    document.getElementById("eval-table-wrap").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-run-eval]");
+      if (btn) {
+        runEvalSequence([btn.getAttribute("data-run-eval")]);
       }
     });
   </script>
