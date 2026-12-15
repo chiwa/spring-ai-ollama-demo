@@ -51,10 +51,10 @@ flowchart LR
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | Real-time token streaming via `Flux<String>`, Java 21 Virtual Threads & `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | Enforces JSON Schema and deserializes LLM output directly into a Java 21 `record` |
 | 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | LLM autonomously invokes Java `@Tool` methods (live system clock + SLA math + in-memory **mock** service/order data) |
-| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | Retrieves only relevant doc chunks, answers with filename/section citations, and refuses to guess when evidence is missing |
-| 6 | **Chat Memory** | `POST /api/ai/memory/chat` | `MessageWindowChatMemory` + `MessageChatMemoryAdvisor` | Multi-turn context retention per `conversationId` for natural follow-up questions |
-| 7 | **Guardrails** | `POST /api/ai/guardrails` | Input / Retrieval-Grounding / Output Pipeline | Blocks prompt injection & leaked secrets/PII, restricts scope to doc evidence, and verifies outputs |
-| 8 | **AI Evaluation** | `POST /api/ai/eval/run` | Golden Benchmark Suite over Local RAG | Measures citation hit rate, grounded refusal accuracy, fact keyword coverage (%), and latency (`ms`) |
+| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | Retrieves relevant doc chunks (`evidenceFound`), returns filename/section citations, and refuses when evidence is missing |
+| 6 | **Chat Memory** | `POST /api/ai/memory/chat` | `MessageWindowChatMemory` + `MessageChatMemoryAdvisor` | Multi-turn context per `conversationId`, isolated by `HttpSession` with 30-min TTL & 100-session LRU cap |
+| 7 | **Guardrails (Demo Heuristic)** | `POST /api/ai/guardrails` | Heuristic Input / Evidence / Output Pipeline | Demonstrates prompt-injection/PII regex checks, doc-evidence refusal & output scan (illustrative demo, **not** a production security boundary) |
+| 8 | **AI Evaluation (Heuristic)** | `POST /api/ai/eval/run` | Baseline Golden Benchmark over Local RAG | Measures citation hit, refusal accuracy, bilingual **keyword coverage (%)** & latency (`ms`) — baseline heuristic, not semantic correctness proof |
 
 > **Demo Data Note:** In `DevOpsTools`, `getCurrentBangkokTime()` reads the live local system clock and `calculateSlaDowntime()` performs exact SLA math, while `checkServiceHealth()` and `lookupOrderStatus()` intentionally use **hardcoded in-memory mock data** so the demo works self-contained offline without external databases or clusters.
 

@@ -242,8 +242,10 @@ flowchart TD
 
 ## 7. Showcase 6 — Chat Memory จำบริบทข้ามคำถาม (`POST /api/ai/memory/chat`)
 
-### เหมาะกับงานแบบไหน
-การเรียก LLM ปกติเป็น Stateless ไม่จำคำถามก่อนหน้า `ChatMemoryService` ใช้ `MessageChatMemoryAdvisor` คู่กับ `MessageWindowChatMemory` (เก็บย้อนหลัง 10 ข้อความต่อ `conversationId`) ทำให้ผู้ใช้ถามต่อยอดเช่น *"แล้วข้อเสี่ยงที่พูดถึงเมื่อกี้ ป้องกันยังไง?"* ได้อย่างเป็นธรรมชาติโดยแยก Session ไม่ปนกัน
+### เหมาะกับงานแบบไหน & การแยกสิทธิ์ Session
+การเรียก LLM ปกติเป็น Stateless ไม่จำคำถามก่อนหน้า `ChatMemoryService` ใช้ `MessageChatMemoryAdvisor` คู่กับ `MessageWindowChatMemory` (เก็บย้อนหลัง 10 ข้อความ) ทำให้ผู้ใช้ถามต่อยอดเช่น *"แล้วข้อเสี่ยงที่พูดถึงเมื่อกี้ ป้องกันยังไง?"* ได้อย่างเป็นธรรมชาติ
+- **แยกสิทธิ์ตามเจ้าของ Session**: ผูก `conversationId` เข้ากับ `HttpSession` ของแต่ละเบราว์เซอร์ (`httpSessionId::conversationId`) เพื่อไม่ให้ผู้ใช้รายหนึ่งอ่านหรือลบแชตของผู้อื่นได้
+- **จำกัดหน่วยความจำและอายุ Session**: ตั้ง TTL 30 นาที และจำกัดสูงสุด 100 sessions แบบ LRU (`app.memory.*`) เพื่อป้องกันหน่วยความจำบวม สำหรับ Production ควรผูกกับตัวตนผู้ใช้ที่ล็อกอินจริงร่วมกับ Redis/JDBC
 
 ```mermaid
 sequenceDiagram
@@ -272,10 +274,12 @@ sequenceDiagram
 
 ---
 
-## 8. Showcase 7 — Input, Grounding & Output Guardrails (`POST /api/ai/guardrails`)
+## 8. Showcase 7 — Input, Evidence & Output Guardrails (`POST /api/ai/guardrails`)
 
-### เหมาะกับงานแบบไหน
-ในงานองค์กรจริงจำเป็นต้องมีด่านตรวจที่ชัดเจนและตรวจสอบย้อนหลังได้ทั้งก่อนและหลังเรียก LLM โดย `GuardrailService` ตรวจ 5 กฎเป็นลำดับ และรายงานผล `PASS`/`FAIL` พร้อมจุดที่บล็อก (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`)
+### เหมาะกับงานแบบไหน & ข้อจำกัดที่ควรรู้
+`GuardrailService` สาธิตการตรวจ 5 ด่านเป็นลำดับ (`MaxLengthGuard`, `PromptInjectionHeuristicGuard`, `SensitiveDataHeuristicGuard`, `DocumentEvidenceGuard`, `OutputLeakageHeuristicGuard`) พร้อมรายงานผล `PASS`/`FAIL` และจุดที่บล็อก (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`)
+
+> **ข้อจำกัดด้านความปลอดภัย:** การตรวจ Prompt Injection และ PII ด้วย Regex เป็นเพียง **ตัวกรองตัวอย่างแบบ Heuristic** ซึ่งสามารถหลบเลี่ยงได้ด้วยการเปลี่ยนสำนวน ห้ามใช้เป็น Security Boundary หลักใน Production — งานจริงต้องบังคับสิทธิ์ผ่าน Auth/RBAC ฝั่งเซิร์ฟเวอร์และตัวตรวจเชิงนโยบายเพิ่มเติมเสมอ
 
 ```mermaid
 flowchart TD
@@ -294,10 +298,12 @@ flowchart TD
 
 ---
 
-## 9. Showcase 8 — AI Evaluation ชุดทดสอบคุณภาพอัตโนมัติ (`POST /api/ai/eval/run`)
+## 9. Showcase 8 — Heuristic AI Evaluation Suite (`POST /api/ai/eval/run`)
 
-### เหมาะกับงานแบบไหน
-ช่วยวัดคุณภาพเชิงตัวเลขเมื่อเปลี่ยนโมเดล ปรับ Prompt หรือปรับ Threshold โดย `AiEvaluationService` รันชุดคำถามมาตรฐาน 5 ข้อ (4 ข้อในขอบเขตเอกสาร + 1 ข้อนอกขอบเขตเพื่อทดสอบการปฏิเสธ) แล้วคำนวณ **Citation Hit**, **Groundedness / Refusal Match**, **Fact Keyword Coverage (%)** และ **Latency (`ms`)**
+### เหมาะกับงานแบบไหน & ขอบเขตของคะแนน
+ช่วยทำ Baseline Regression Check อย่างรวดเร็วเมื่อเปลี่ยนโมเดล ปรับ Prompt หรือปรับ Threshold โดย `AiEvaluationService` รันชุดคำถามมาตรฐาน 5 ข้อ (4 ข้อในเอกสาร + 1 ข้อนอกเอกสาร) แล้วรายงาน **Citation Match**, **การปฏิเสธคำถามนอกเอกสาร**, **Bilingual Keyword Coverage (`%`, เกณฑ์ผ่านเบื้องต้น `>= 80%`)** และ **Latency (`ms`)**
+
+> **ข้อจำกัดของการประเมิน:** คะแนนนี้เป็นเพียง **Keyword Coverage เบื้องต้น (Heuristic)** ไม่ใช่การรับรองความถูกต้องเชิงความหมายของคำตอบ ในงานจริงควรใช้คู่กับ LLM-as-a-Judge หรือการตรวจโดยมนุษย์
 
 ```mermaid
 flowchart LR

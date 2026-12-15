@@ -242,8 +242,10 @@ flowchart TD
 
 ## 7. Showcase 6 — Multi-Turn Chat Memory (`POST /api/ai/memory/chat`)
 
-### Purpose
-Standard LLM calls are stateless. `ChatMemoryService` attaches Spring AI's `MessageChatMemoryAdvisor` backed by `MessageWindowChatMemory` (keeping the last 10 messages per `conversationId`), enabling natural follow-up questions like *"How do we mitigate the risks you just mentioned?"* while keeping different sessions cleanly isolated.
+### Purpose & Session Isolation
+Standard LLM calls are stateless. `ChatMemoryService` attaches Spring AI's `MessageChatMemoryAdvisor` backed by `MessageWindowChatMemory` (keeping the last 10 messages per conversation), enabling natural follow-up questions like *"How do we mitigate the risks you just mentioned?"*.
+- **Owner Isolation**: Every `conversationId` is scoped internally by the caller's server-managed `HttpSession` ID (`httpSessionId::conversationId`) so one browser/client cannot read or delete another client's conversation.
+- **Bounded Memory**: Enforces a 30-minute idle TTL and a 100-session LRU cap (`app.memory.max-sessions`, `app.memory.ttl-minutes`). In multi-user production systems, back `ChatMemory` with authenticated user IDs + Redis/JDBC.
 
 ```mermaid
 sequenceDiagram
@@ -272,10 +274,12 @@ sequenceDiagram
 
 ---
 
-## 8. Showcase 7 — Input, Grounding & Output Guardrails (`POST /api/ai/guardrails`)
+## 8. Showcase 7 — Input, Evidence & Output Guardrails (`POST /api/ai/guardrails`)
 
-### Purpose
-Production enterprise AI endpoints need explicit, auditable defense-in-depth checks before and after invoking an LLM. `GuardrailService` runs 5 transparent checks and reports the exact `PASS`/`FAIL` status and `blockedStage` (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`).
+### Purpose & Honest Limitations
+`GuardrailService` demonstrates a transparent 5-step pipeline (`MaxLengthGuard`, `PromptInjectionHeuristicGuard`, `SensitiveDataHeuristicGuard`, `DocumentEvidenceGuard`, `OutputLeakageHeuristicGuard`) and reports exact `PASS`/`FAIL` status plus `blockedStage` (`NONE`, `INPUT`, `RETRIEVAL`, `OUTPUT`).
+
+> **Security Limitation:** Regex-based prompt-injection and PII checks are **demo heuristics only** and can be bypassed via paraphrasing or encoding. Never treat regex filters as a standalone production security boundary — enforce server-side authentication, least-privilege IAM/RBAC at the tool/API layer, and dedicated classifiers/policies in production.
 
 ```mermaid
 flowchart TD
@@ -294,10 +298,12 @@ flowchart TD
 
 ---
 
-## 9. Showcase 8 — Automated AI Evaluation Suite (`POST /api/ai/eval/run`)
+## 9. Showcase 8 — Heuristic AI Evaluation Suite (`POST /api/ai/eval/run`)
 
-### Purpose
-Prevents silent quality regressions when changing models, prompts, chunking strategies, or similarity thresholds. `AiEvaluationService` executes 5 golden test cases (4 grounded engineering Q&As + 1 out-of-scope refusal test) and scores **Citation Accuracy**, **Groundedness / Refusal Match**, **Fact Keyword Coverage (%)**, and **Latency (`ms`)**.
+### Purpose & Scope of Scoring
+Provides a fast baseline regression check when tuning models, prompts, chunking, or similarity thresholds. `AiEvaluationService` runs 5 golden cases (4 in-scope engineering Q&As + 1 out-of-scope refusal test) and reports **Citation Match**, **Evidence / Refusal Match**, **Bilingual Keyword Coverage (`%`, heuristic pass `>= 80%`)**, and **Latency (`ms`)**.
+
+> **Evaluation Limitation:** Keyword coverage is a lightweight **baseline heuristic** — it does not formally guarantee semantic correctness. Pair it with LLM-as-a-Judge rubrics or human review in production.
 
 ```mermaid
 flowchart LR

@@ -27,7 +27,9 @@ import org.springframework.stereotype.Service;
  * Showcase 5: Local RAG (Retrieval-Augmented Generation) over bundled sample engineering Markdown docs.
  *
  * <p>Uses Ollama's local embedding model (bge-m3) + Spring AI's in-memory {@link SimpleVectorStore}.
- * Returns exact document/section citations and explicitly refuses to guess when evidence is missing.
+ * Returns exact document/section citations and explicitly refuses to guess when no matching excerpts are found.
+ * Note: {@code evidenceFound=true} means relevant excerpts were retrieved and supplied to the model,
+ * not a formal proof of factual correctness — users should always review the returned citations.
  */
 @Service
 public class RagKnowledgeBaseService {
@@ -124,6 +126,7 @@ public class RagKnowledgeBaseService {
                 .build();
 
         List<Document> matches = vectorStore.similaritySearch(request);
+        boolean isThai = isThaiText(question);
 
         // Guardrail 1: No chunks cleared the similarity threshold -> refuse directly without guessing
         if (matches == null || matches.isEmpty()) {
@@ -131,8 +134,9 @@ public class RagKnowledgeBaseService {
             return new RagResponse(
                     chatModel,
                     embeddingModelName,
-                    notFoundMessage(question),
+                    notFoundMessage(isThai),
                     false,
+                    noEvidenceNote(isThai),
                     List.of(),
                     elapsed
             );
@@ -157,7 +161,7 @@ public class RagKnowledgeBaseService {
                         1. Answer in the same language as the user's question (Thai or English).
                         2. Use ONLY facts explicitly stated in the provided excerpts. Do NOT invent or assume facts from general knowledge.
                         3. Mention the source filename and section name when supporting your answer.
-                        4. If the provided excerpts do NOT contain enough information to answer the user's question, start your response with the exact token [NO_EVIDENCE] followed by a polite explanation that the documents do not contain this information.
+                        4. If the provided excerpts do NOT contain enough information to answer the user's question, include the exact token [NO_EVIDENCE] at the start of your response followed by a polite explanation that the documents do not contain this information.
                         """)
                 .user("""
                         Documentation Excerpts:
@@ -170,18 +174,34 @@ public class RagKnowledgeBaseService {
 
         long elapsed = System.currentTimeMillis() - start;
 
-        // Guardrail 2: Model confirmed excerpts do not answer the question
-        if (rawAnswer == null || rawAnswer.trim().startsWith(NO_EVIDENCE_MARKER)) {
+        // Guardrail 2: Model signaled insufficient evidence anywhere in its answer
+        if (rawAnswer == null || rawAnswer.contains(NO_EVIDENCE_MARKER)) {
             String cleanRefusal = rawAnswer == null
-                    ? notFoundMessage(question)
-                    : rawAnswer.trim().substring(NO_EVIDENCE_MARKER.length()).trim();
+                    ? notFoundMessage(isThai)
+                    : rawAnswer.replace(NO_EVIDENCE_MARKER, "").trim();
             if (cleanRefusal.isEmpty()) {
-                cleanRefusal = notFoundMessage(question);
+                cleanRefusal = notFoundMessage(isThai);
             }
-            return new RagResponse(chatModel, embeddingModelName, cleanRefusal, false, List.of(), elapsed);
+            return new RagResponse(
+                    chatModel,
+                    embeddingModelName,
+                    cleanRefusal,
+                    false,
+                    noEvidenceNote(isThai),
+                    List.of(),
+                    elapsed
+            );
         }
 
-        return new RagResponse(chatModel, embeddingModelName, rawAnswer.trim(), true, citations, elapsed);
+        return new RagResponse(
+                chatModel,
+                embeddingModelName,
+                rawAnswer.trim(),
+                true,
+                evidenceFoundNote(isThai),
+                citations,
+                elapsed
+        );
     }
 
     private RagCitation toCitation(Document doc) {
@@ -243,11 +263,29 @@ public class RagKnowledgeBaseService {
         }
     }
 
-    private String notFoundMessage(String question) {
-        Matcher m = THAI_CHAR_PATTERN.matcher(question == null ? "" : question);
-        if (m.find()) {
+    private boolean isThaiText(String text) {
+        Matcher m = THAI_CHAR_PATTERN.matcher(text == null ? "" : text);
+        return m.find();
+    }
+
+    private String notFoundMessage(boolean isThai) {
+        if (isThai) {
             return "ไม่พบข้อมูลที่เกี่ยวข้องในเอกสารตัวอย่างของระบบ (payment-api-guide.md, incident-runbook.md, architecture-standards.md) จึงขอไม่เดาคำตอบครับ";
         }
         return "No relevant evidence was found in the indexed sample documents (payment-api-guide.md, incident-runbook.md, architecture-standards.md), so I cannot answer this question without guessing.";
+    }
+
+    private String evidenceFoundNote(boolean isThai) {
+        if (isThai) {
+            return "พบเอกสารตัวอย่างที่เกี่ยวข้องและแนบเป็นบริบทให้โมเดลแล้ว — กรุณาตรวจสอบข้อความอ้างอิงด้านล่างเพื่อยืนยันความถูกต้อง (ระบบไม่ได้รับรองความถูกต้องเชิงความหมาย 100%)";
+        }
+        return "Relevant sample documentation excerpts were retrieved and supplied as context — always verify the answer against the citations below (not a formal factual guarantee).";
+    }
+
+    private String noEvidenceNote(boolean isThai) {
+        if (isThai) {
+            return "ไม่พบเอกสารที่ผ่านเกณฑ์ความคล้ายคลึงหรือหลักฐานไม่เพียงพอ จึงตอบปฏิเสธแทนการเดา";
+        }
+        return "No document excerpts met the similarity threshold or contained sufficient evidence; refused without guessing.";
     }
 }

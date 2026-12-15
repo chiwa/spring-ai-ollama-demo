@@ -6,7 +6,8 @@ public record RagResponse(
         String chatModel,
         String embeddingModel,
         String answer,
-        boolean grounded,
+        boolean evidenceFound,
+        String verificationNote,
         List<RagCitation> citations,
         long elapsedMs
 ) {

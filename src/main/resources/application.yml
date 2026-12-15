@@ -19,6 +19,9 @@ app:
   rag:
     top-k: 3
     similarity-threshold: 0.45
+  memory:
+    max-sessions: 100
+    ttl-minutes: 30
 
 logging:
   level:

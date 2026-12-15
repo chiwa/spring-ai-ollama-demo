@@ -51,10 +51,10 @@ flowchart LR
 | 2 | **Streaming SSE** | `GET /api/ai/stream` | `chatClient.prompt().user(...).stream().content()` | สตรีมคำตอบทีละ Token แบบ Real-time ด้วย `Flux<String>` + Virtual Threads + `SseEmitter` |
 | 3 | **Structured Output** | `POST /api/ai/review` | `.call().entity(ArchitectureReview.class)` | บังคับให้ LLM ตอบตาม JSON Schema แล้วแปลงเข้า Java 21 `record` อัตโนมัติ |
 | 4 | **Tool Calling Agent** | `POST /api/ai/agent` | `.tools(new DevOpsTools())` + `@Tool` / `@ToolParam` | ให้ LLM ตัดสินใจเรียกเมธอด Java `@Tool` เอง (เวลาเครื่องจริง + คำนวณ SLA จริง + ข้อมูล **Mock Data** ของ service/order) |
-| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | ค้นหาเฉพาะส่วนที่เกี่ยวข้องจากเอกสารตัวอย่าง ตอบพร้อมอ้างอิงชื่อไฟล์/หัวข้อ และปฏิเสธการเดาหากไม่พบหลักฐาน |
-| 6 | **Chat Memory** | `POST /api/ai/memory/chat` | `MessageWindowChatMemory` + `MessageChatMemoryAdvisor` | จำบริบทข้ามคำถามแยกตาม `conversationId` ถามต่อยอดแบบธรรมชาติได้ |
-| 7 | **Guardrails** | `POST /api/ai/guardrails` | Input / Retrieval-Grounding / Output Pipeline | กัน Prompt Injection, กันข้อมูลอ่อนไหว (API Key/บัตร), บังคับอ้างอิงเอกสาร และตรวจ Output ก่อนส่งกลับ |
-| 8 | **AI Evaluation** | `POST /api/ai/eval/run` | Golden Benchmark Suite บน Local RAG | วัดคะแนนความแม่นยำเอกสารอ้างอิง, ความครอบคลุมข้อเท็จจริง (%), การปฏิเสธคำถามนอกขอบเขต และเวลาตอบ (`ms`) |
+| 5 | **Local RAG (Docs Q&A)** | `POST /api/ai/rag` | `EmbeddingModel` (`bge-m3`) + `SimpleVectorStore` + `SearchRequest` | ค้นหาส่วนที่เกี่ยวข้อง (`evidenceFound`) ตอบพร้อมอ้างอิงชื่อไฟล์/หัวข้อ และปฏิเสธเมื่อไม่พบหลักฐาน |
+| 6 | **Chat Memory** | `POST /api/ai/memory/chat` | `MessageWindowChatMemory` + `MessageChatMemoryAdvisor` | จำบริบทข้ามคำถามแยกสิทธิ์ตาม `HttpSession` ของแต่ละผู้ใช้ พร้อม TTL 30 นาที และจำกัด 100 sessions (LRU) |
+| 7 | **Guardrails (Demo Heuristic)** | `POST /api/ai/guardrails` | Heuristic Input / Evidence / Output Pipeline | สาธิตการกรอง Prompt Injection/PII ด้วย Regex + ตรวจหลักฐานเอกสาร (ตัวกรองตัวอย่าง **ไม่ใช่** Security Boundary จริงสำหรับ Production) |
+| 8 | **AI Evaluation (Heuristic)** | `POST /api/ai/eval/run` | Baseline Golden Benchmark บน Local RAG | วัด Citation Hit, การปฏิเสธคำถามนอกเอกสาร, **Keyword Coverage (%)** เบื้องต้น และ Latency (`ms`) — ไม่ใช่การรับรองความถูกต้องเชิงความหมาย |
 
 > **หมายเหตุเรื่องข้อมูลเดโม:** ใน `DevOpsTools` เมธอด `getCurrentBangkokTime()` อ่านเวลาจริงจากเครื่องและ `calculateSlaDowntime()` คำนวณตัวเลข SLA จริง ส่วน `checkServiceHealth()` และ `lookupOrderStatus()` เป็น **ข้อมูลจำลอง (Mock Data)** ที่เขียนไว้ในหน่วยความจำเพื่อให้รันเดโมแบบ Offline ได้ทันทีโดยไม่ต้องต่อฐานข้อมูลหรือคลัสเตอร์จริงครับ
 

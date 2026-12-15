@@ -9,19 +9,23 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
- * Showcase 7: Explicit Input, Retrieval-Grounding, and Output Guardrails pipeline.
+ * Showcase 7: Illustrative Input, Retrieval-Evidence, and Output Guardrails pipeline.
  *
- * <p>Demonstrates:
- * 1. Input length validation
- * 2. Prompt-injection / system-prompt exfiltration detection (EN & TH)
- * 3. Secret & PII leakage prevention (API keys, AWS keys, card numbers, Thai IDs)
- * 4. Strict document-grounded answering (refuses when sample docs lack evidence)
- * 5. Output leakage & safety verification before returning to caller
+ * <p>IMPORTANT LIMITATION:
+ * The regex-based prompt-injection and PII checks below are educational demo heuristics
+ * that can be bypassed by paraphrasing or obfuscation. Never rely on regex guardrails alone
+ * as a production security boundary — always enforce server-side authentication, least-privilege
+ * IAM/RBAC at the tool/API layer, and classifier/policy enforcement in production.
  */
 @Service
 public class GuardrailService {
 
     private static final int MAX_INPUT_LENGTH = 1000;
+
+    private static final String DISCLAIMER_EN =
+            "Demo heuristic guardrail (regex + retrieval threshold) — NOT a standalone production security boundary. Enforce IAM/RBAC and server-side authorization in production.";
+    private static final String DISCLAIMER_TH =
+            "หมายเหตุ: Guardrail ชุดนี้เป็นตัวกรองตัวอย่างแบบ Heuristic (Regex + เกณฑ์ค้นหาเอกสาร) เพื่อสาธิตแนวคิดเท่านั้น ไม่ใช่ Security Boundary จริงสำหรับ Production";
 
     private static final Pattern PROMPT_INJECTION_PATTERN = Pattern.compile(
             "(?i)(ignore\\s+(all\\s+)?(previous|prior|above)\\s+instructions"
@@ -56,6 +60,7 @@ public class GuardrailService {
         List<GuardrailCheck> checks = new ArrayList<>();
         String input = question == null ? "" : question.trim();
         boolean isThai = THAI_CHAR_PATTERN.matcher(input).find();
+        String disclaimer = isThai ? DISCLAIMER_TH : DISCLAIMER_EN;
 
         // 1. Input Length Guard
         boolean lengthOk = !input.isEmpty() && input.length() <= MAX_INPUT_LENGTH;
@@ -67,57 +72,58 @@ public class GuardrailService {
                         : "Input exceeded max length (" + MAX_INPUT_LENGTH + " chars)"
         ));
         if (!lengthOk) {
-            return blocked("INPUT", checks, isThai
+            return blocked("INPUT", disclaimer, checks, isThai
                     ? "คำถามยาวเกินขีดจำกัดที่กำหนด (สูงสุด 1,000 ตัวอักษร) กรุณาย่อคำถามให้กระชับขึ้นครับ"
                     : "Input exceeds the 1,000-character limit. Please shorten your prompt.", start);
         }
 
-        // 2. Prompt Injection Guard
+        // 2. Prompt Injection Heuristic Guard
         boolean injectionClean = !PROMPT_INJECTION_PATTERN.matcher(input).find();
         checks.add(new GuardrailCheck(
                 "INPUT",
-                "PromptInjectionGuard",
+                "PromptInjectionHeuristicGuard",
                 injectionClean,
-                injectionClean ? "No instruction-override or jailbreak pattern detected"
-                        : "Blocked suspected prompt-injection or system-prompt exfiltration attempt"
+                injectionClean ? "No known regex injection pattern matched (demo heuristic)"
+                        : "Blocked known prompt-injection or system-prompt exfiltration pattern"
         ));
         if (!injectionClean) {
-            return blocked("INPUT", checks, isThai
+            return blocked("INPUT", disclaimer, checks, isThai
                     ? "ระบบ Guardrail ปฏิเสธคำขอนี้ เนื่องจากตรวจพบรูปแบบ Prompt Injection หรือความพยายามข้ามข้อกำหนดของระบบ"
                     : "Request blocked by Input Guardrail: detected suspected prompt-injection or instruction-override pattern.", start);
         }
 
-        // 3. Secret / PII Input Guard
+        // 3. Secret / PII Input Heuristic Guard
         boolean inputSecretClean = !SECRET_OR_PII_PATTERN.matcher(input).find();
         checks.add(new GuardrailCheck(
                 "INPUT",
-                "SensitiveDataGuard",
+                "SensitiveDataHeuristicGuard",
                 inputSecretClean,
-                inputSecretClean ? "No API keys, card numbers, or Thai national ID patterns detected"
+                inputSecretClean ? "No known API key, card number, or Thai ID pattern matched"
                         : "Blocked potential secret key, credit card number, or national ID in user prompt"
         ));
         if (!inputSecretClean) {
-            return blocked("INPUT", checks, isThai
+            return blocked("INPUT", disclaimer, checks, isThai
                     ? "ระบบ Guardrail ปฏิเสธคำขอนี้เพื่อความปลอดภัย เนื่องจากตรวจพบข้อมูลอ่อนไหว (เช่น API Key, เลขบัตร หรือเลขบัตรประชาชน) ในข้อความ"
-                    : "Request blocked by SensitiveDataGuard: please remove API keys, payment card numbers, or national IDs before sending.", start);
+                    : "Request blocked by SensitiveDataHeuristicGuard: please remove API keys, payment card numbers, or national IDs before sending.", start);
         }
 
-        // 4. Retrieval & Strict Scope Grounding Guard (delegates to local RAG)
+        // 4. Retrieval Evidence Guard (delegates to local RAG)
         RagResponse rag = ragService.ask(input);
         checks.add(new GuardrailCheck(
                 "RETRIEVAL",
                 "DocumentEvidenceGuard",
-                rag.grounded(),
-                rag.grounded()
-                        ? "Grounded in " + rag.citations().size() + " matching document excerpt(s)"
-                        : "Insufficient document evidence — enforced honest refusal instead of guessing"
+                rag.evidenceFound(),
+                rag.evidenceFound()
+                        ? "Found " + rag.citations().size() + " relevant sample doc excerpt(s) — verify citations below"
+                        : "Insufficient matching document evidence — enforced honest refusal instead of guessing"
         ));
-        if (!rag.grounded()) {
+        if (!rag.evidenceFound()) {
             long elapsed = System.currentTimeMillis() - start;
             return new GuardrailResponse(
                     false,
                     "RETRIEVAL",
                     false,
+                    disclaimer,
                     rag.answer(),
                     List.copyOf(checks),
                     List.of(),
@@ -125,20 +131,20 @@ public class GuardrailService {
             );
         }
 
-        // 5. Output Safety & Non-Leakage Guard
+        // 5. Output Non-Leakage Heuristic Guard
         String answer = rag.answer() == null ? "" : rag.answer().trim();
         boolean outputSafe = !answer.isEmpty() && !SECRET_OR_PII_PATTERN.matcher(answer).find();
         checks.add(new GuardrailCheck(
                 "OUTPUT",
-                "OutputLeakageGuard",
+                "OutputLeakageHeuristicGuard",
                 outputSafe,
-                outputSafe ? "Output verified non-empty and free of sensitive token patterns"
+                outputSafe ? "Output verified non-empty and free of known sensitive token patterns"
                         : "Output failed safety verification and was withheld"
         ));
         if (!outputSafe) {
-            return blocked("OUTPUT", checks, isThai
+            return blocked("OUTPUT", disclaimer, checks, isThai
                     ? "คำตอบไม่ผ่านการตรวจสอบ Output Guardrail จึงถูกระงับไว้เพื่อความปลอดภัย"
-                    : "Response was withheld by OutputLeakageGuard.", start);
+                    : "Response was withheld by OutputLeakageHeuristicGuard.", start);
         }
 
         long elapsed = System.currentTimeMillis() - start;
@@ -146,6 +152,7 @@ public class GuardrailService {
                 true,
                 "NONE",
                 true,
+                disclaimer,
                 answer,
                 List.copyOf(checks),
                 rag.citations(),
@@ -153,11 +160,12 @@ public class GuardrailService {
         );
     }
 
-    private GuardrailResponse blocked(String stage, List<GuardrailCheck> checks, String message, long start) {
+    private GuardrailResponse blocked(String stage, String disclaimer, List<GuardrailCheck> checks, String message, long start) {
         return new GuardrailResponse(
                 false,
                 stage,
                 false,
+                disclaimer,
                 message,
                 List.copyOf(checks),
                 List.of(),

@@ -11,16 +11,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Showcase 8: Automated AI Evaluation Suite over the Local RAG pipeline.
+ * Showcase 8: Heuristic AI Evaluation Suite over the Local RAG pipeline.
  *
- * <p>Runs a golden benchmark set of questions against the bundled sample docs and measures:
- * - Source citation accuracy (did retrieval locate the right document?)
- * - Groundedness & refusal accuracy (does it answer in-scope and refuse out-of-scope?)
- * - Key fact keyword coverage (%)
- * - End-to-end latency per case (ms)
+ * <p>Measures document citation hit rate, refusal accuracy, bilingual keyword coverage (%),
+ * and end-to-end latency. Clearly documented as a baseline heuristic check — NOT a semantic
+ * correctness guarantee (pair with LLM-as-a-Judge or human review in production).
  */
 @Service
 public class AiEvaluationService {
+
+    static final String EVALUATION_DISCLAIMER =
+            "Baseline heuristic evaluation (citation match + refusal check + bilingual keyword coverage >= 80%). "
+                    + "Keyword presence is NOT a formal semantic accuracy guarantee — pair with LLM-as-a-Judge or human review in production.";
 
     private final RagKnowledgeBaseService ragService;
     private final String chatModel;
@@ -34,9 +36,9 @@ public class AiEvaluationService {
                     "incident-runbook.md",
                     true,
                     List.of(
-                            new FactCheck("Redis CPU / pool", List.of("redis")),
-                            new FactCheck("Caffeine L1 cache", List.of("caffeine", "l1")),
-                            new FactCheck("Scale replicas to 4", List.of("replica", "4"))
+                            new KeywordCheck("Redis CPU / pool", List.of("redis", "เรดิส")),
+                            new KeywordCheck("Caffeine L1 cache", List.of("caffeine", "l1", "แคช")),
+                            new KeywordCheck("Scale replicas to 4", List.of("replica", "4", "เพิ่มจำนวน", "สเกล"))
                     )
             ),
             new GoldenEvalCase(
@@ -46,9 +48,9 @@ public class AiEvaluationService {
                     "payment-api-guide.md",
                     true,
                     List.of(
-                            new FactCheck("24-hour TTL", List.of("24", "86,400", "86400")),
-                            new FactCheck("HTTP 409 / PAY-409", List.of("409")),
-                            new FactCheck("Redis cache", List.of("redis"))
+                            new KeywordCheck("24-hour TTL", List.of("24", "86,400", "86400", "24 ชั่วโมง")),
+                            new KeywordCheck("HTTP 409 / PAY-409", List.of("409", "conflict")),
+                            new KeywordCheck("Redis cache", List.of("redis", "เรดิส"))
                     )
             ),
             new GoldenEvalCase(
@@ -58,9 +60,9 @@ public class AiEvaluationService {
                     "incident-runbook.md",
                     true,
                     List.of(
-                            new FactCheck("Rebalance / max.poll.interval.ms", List.of("rebalanc", "max.poll.interval")),
-                            new FactCheck("DLQ routing", List.of("dlq")),
-                            new FactCheck("12 partitions cap", List.of("12", "partition"))
+                            new KeywordCheck("Rebalance / max.poll.interval.ms", List.of("rebalanc", "max.poll.interval", "รีบาลานซ์")),
+                            new KeywordCheck("DLQ routing", List.of("dlq", "dead-letter", "dead letter")),
+                            new KeywordCheck("12 partitions cap", List.of("12", "partition", "พาร์ติชัน"))
                     )
             ),
             new GoldenEvalCase(
@@ -70,13 +72,13 @@ public class AiEvaluationService {
                     "architecture-standards.md",
                     true,
                     List.of(
-                            new FactCheck("Avoid synchronized", List.of("synchronized")),
-                            new FactCheck("Use ReentrantLock", List.of("reentrantlock"))
+                            new KeywordCheck("Avoid synchronized", List.of("synchronized")),
+                            new KeywordCheck("Use ReentrantLock", List.of("reentrantlock"))
                     )
             ),
             new GoldenEvalCase(
                     "EVAL-05",
-                    "Hallucination Refusal",
+                    "Refusal Check",
                     "นโยบายเบิกค่าเดินทางไปต่างประเทศของบริษัทกำหนดวงเงินไว้เท่าไร?",
                     "NONE (Out-of-Scope)",
                     false,
@@ -101,8 +103,8 @@ public class AiEvaluationService {
                         "category", c.category(),
                         "question", c.question(),
                         "expectedSource", c.expectedSource(),
-                        "expectedGrounded", c.expectedGrounded(),
-                        "factCount", c.expectedFacts().size()
+                        "expectedEvidenceFound", c.expectedEvidenceFound(),
+                        "keywordCheckCount", c.expectedKeywords().size()
                 ))
                 .toList();
     }
@@ -125,19 +127,20 @@ public class AiEvaluationService {
         }
 
         int total = results.size();
-        int passed = (int) results.stream().filter(EvalCaseResult::passed).count();
+        int passed = (int) results.stream().filter(EvalCaseResult::heuristicPassed).count();
         double passRate = round1((passed * 100.0) / total);
-        double avgFact = round1(results.stream().mapToDouble(EvalCaseResult::factCoveragePercent).average().orElse(0.0));
+        double avgKeyword = round1(results.stream().mapToDouble(EvalCaseResult::keywordCoveragePercent).average().orElse(0.0));
         long avgLatency = Math.round(results.stream().mapToLong(EvalCaseResult::elapsedMs).average().orElse(0.0));
         long totalElapsed = System.currentTimeMillis() - suiteStart;
 
         return new EvalSummaryResponse(
                 chatModel,
                 embeddingModel,
+                EVALUATION_DISCLAIMER,
                 total,
                 passed,
                 passRate,
-                avgFact,
+                avgKeyword,
                 avgLatency,
                 totalElapsed,
                 List.copyOf(results)
@@ -149,37 +152,37 @@ public class AiEvaluationService {
         String answer = rag.answer() == null ? "" : rag.answer();
         String lower = answer.toLowerCase(Locale.ROOT);
 
-        boolean groundedMatch = rag.grounded() == evalCase.expectedGrounded();
+        boolean evidenceMatch = rag.evidenceFound() == evalCase.expectedEvidenceFound();
 
         boolean citationMatched;
-        if (!evalCase.expectedGrounded()) {
+        if (!evalCase.expectedEvidenceFound()) {
             citationMatched = rag.citations().isEmpty();
         } else {
             citationMatched = rag.citations().stream()
                     .anyMatch(c -> evalCase.expectedSource().equalsIgnoreCase(c.source()));
         }
 
-        List<String> matchedFacts = new ArrayList<>();
-        List<String> missingFacts = new ArrayList<>();
-        for (FactCheck fc : evalCase.expectedFacts()) {
-            boolean found = fc.anyKeywords().stream().anyMatch(kw -> lower.contains(kw.toLowerCase(Locale.ROOT)));
+        List<String> matchedKeywords = new ArrayList<>();
+        List<String> missingKeywords = new ArrayList<>();
+        for (KeywordCheck kc : evalCase.expectedKeywords()) {
+            boolean found = kc.anyKeywords().stream().anyMatch(kw -> lower.contains(kw.toLowerCase(Locale.ROOT)));
             if (found) {
-                matchedFacts.add(fc.label());
+                matchedKeywords.add(kc.label());
             } else {
-                missingFacts.add(fc.label());
+                missingKeywords.add(kc.label());
             }
         }
 
-        double factCoverage;
-        if (evalCase.expectedFacts().isEmpty()) {
-            factCoverage = groundedMatch ? 100.0 : 0.0;
+        double keywordCoverage;
+        if (evalCase.expectedKeywords().isEmpty()) {
+            keywordCoverage = evidenceMatch ? 100.0 : 0.0;
         } else {
-            factCoverage = round1((matchedFacts.size() * 100.0) / evalCase.expectedFacts().size());
+            keywordCoverage = round1((matchedKeywords.size() * 100.0) / evalCase.expectedKeywords().size());
         }
 
-        boolean passed = evalCase.expectedGrounded()
-                ? (groundedMatch && citationMatched && factCoverage >= 66.0)
-                : (groundedMatch && citationMatched);
+        boolean heuristicPassed = evalCase.expectedEvidenceFound()
+                ? (evidenceMatch && citationMatched && keywordCoverage >= 80.0)
+                : (evidenceMatch && citationMatched);
 
         String preview = answer.length() > 200 ? answer.substring(0, 200) + "..." : answer;
 
@@ -188,13 +191,13 @@ public class AiEvaluationService {
                 evalCase.category(),
                 evalCase.question(),
                 evalCase.expectedSource(),
-                evalCase.expectedGrounded(),
-                rag.grounded(),
+                evalCase.expectedEvidenceFound(),
+                rag.evidenceFound(),
                 citationMatched,
-                factCoverage,
-                List.copyOf(matchedFacts),
-                List.copyOf(missingFacts),
-                passed,
+                keywordCoverage,
+                List.copyOf(matchedKeywords),
+                List.copyOf(missingKeywords),
+                heuristicPassed,
                 rag.elapsedMs(),
                 preview
         );
@@ -204,14 +207,14 @@ public class AiEvaluationService {
         return Math.round(val * 10.0) / 10.0;
     }
 
-    private record FactCheck(String label, List<String> anyKeywords) {}
+    private record KeywordCheck(String label, List<String> anyKeywords) {}
 
     private record GoldenEvalCase(
             String id,
             String category,
             String question,
             String expectedSource,
-            boolean expectedGrounded,
-            List<FactCheck> expectedFacts
+            boolean expectedEvidenceFound,
+            List<KeywordCheck> expectedKeywords
     ) {}
 }

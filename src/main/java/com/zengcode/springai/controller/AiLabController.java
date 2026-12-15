@@ -18,12 +18,16 @@ import com.zengcode.springai.service.AiLabService;
 import com.zengcode.springai.service.ChatMemoryService;
 import com.zengcode.springai.service.GuardrailService;
 import com.zengcode.springai.service.RagKnowledgeBaseService;
+import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
 
 @RestController
 @RequestMapping("/api/ai")
@@ -60,6 +65,11 @@ public class AiLabController {
         this.evaluationService = evaluationService;
     }
 
+    @PreDestroy
+    public void shutdown() {
+        sseExecutor.shutdownNow();
+    }
+
     @GetMapping("/status")
     public Map<String, Object> status() {
         return aiLabService.checkStatus();
@@ -72,25 +82,57 @@ public class AiLabController {
 
     /**
      * Streams Ollama tokens over Server-Sent Events (SSE) using Java 21 Virtual Threads.
-     * Wraps each token in JSON {"chunk":"..."} so spaces and newlines are preserved cleanly.
+     * Tracks and disposes the upstream Reactor subscription when the client disconnects or times out.
      */
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@RequestParam String message) {
         SseEmitter emitter = new SseEmitter(180_000L);
+        AtomicReference<Disposable> subscriptionRef = new AtomicReference<>();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        Runnable cancelUpstream = () -> {
+            cancelled.set(true);
+            Disposable d = subscriptionRef.getAndSet(null);
+            if (d != null && !d.isDisposed()) {
+                d.dispose();
+            }
+        };
+
+        emitter.onCompletion(cancelUpstream);
+        emitter.onTimeout(() -> {
+            cancelUpstream.run();
+            emitter.complete();
+        });
+        emitter.onError(ex -> cancelUpstream.run());
+
         sseExecutor.execute(() -> {
-            aiLabService.streamChat(message)
+            if (cancelled.get()) {
+                return;
+            }
+            Disposable disposable = aiLabService.streamChat(message)
                     .subscribe(
                             chunk -> {
+                                if (cancelled.get()) {
+                                    return;
+                                }
                                 try {
                                     emitter.send(SseEmitter.event()
                                             .name("token")
                                             .data(Map.of("chunk", chunk)));
                                 } catch (IOException e) {
+                                    cancelUpstream.run();
                                     emitter.completeWithError(e);
                                 }
                             },
-                            emitter::completeWithError,
+                            err -> {
+                                if (!cancelled.get()) {
+                                    emitter.completeWithError(err);
+                                }
+                            },
                             () -> {
+                                if (cancelled.get()) {
+                                    return;
+                                }
                                 try {
                                     emitter.send(SseEmitter.event().name("done").data(Map.of("done", true)));
                                     emitter.complete();
@@ -99,6 +141,10 @@ public class AiLabController {
                                 }
                             }
                     );
+            subscriptionRef.set(disposable);
+            if (cancelled.get()) {
+                cancelUpstream.run();
+            }
         });
         return emitter;
     }
@@ -123,30 +169,30 @@ public class AiLabController {
         return ragService.ask(request.question());
     }
 
-    // Showcase 6: Chat Memory (Multi-turn conversation by conversationId)
+    // Showcase 6: Chat Memory scoped per server-managed HttpSession (clients cannot read/delete others' sessions)
     @PostMapping("/memory/chat")
-    public MemoryChatResponse memoryChat(@Valid @RequestBody MemoryChatRequest request) {
-        return chatMemoryService.chat(request.conversationId(), request.message());
+    public MemoryChatResponse memoryChat(@Valid @RequestBody MemoryChatRequest request, HttpSession session) {
+        return chatMemoryService.chat(session.getId(), request.conversationId(), request.message());
     }
 
     @GetMapping("/memory/{conversationId}")
-    public List<MemoryMessage> memoryHistory(@PathVariable String conversationId) {
-        return chatMemoryService.getHistory(conversationId);
+    public List<MemoryMessage> memoryHistory(@PathVariable String conversationId, HttpSession session) {
+        return chatMemoryService.getHistory(session.getId(), conversationId);
     }
 
     @DeleteMapping("/memory/{conversationId}")
-    public Map<String, Object> clearMemory(@PathVariable String conversationId) {
-        chatMemoryService.clear(conversationId);
+    public Map<String, Object> clearMemory(@PathVariable String conversationId, HttpSession session) {
+        chatMemoryService.clear(session.getId(), conversationId);
         return Map.of("conversationId", conversationId, "cleared", true);
     }
 
-    // Showcase 7: Guardrails (Input + Retrieval Grounding + Output checks)
+    // Showcase 7: Guardrails (Demo Heuristic Input + Retrieval Evidence + Output checks)
     @PostMapping("/guardrails")
     public GuardrailResponse guardrails(@Valid @RequestBody GuardrailRequest request) {
         return guardrailService.evaluateAndAnswer(request.question());
     }
 
-    // Showcase 8: Automated AI Evaluation Suite
+    // Showcase 8: Heuristic AI Evaluation Suite
     @GetMapping("/eval/cases")
     public List<Map<String, Object>> evalCases() {
         return evaluationService.listCases();

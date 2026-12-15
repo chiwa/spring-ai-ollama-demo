@@ -5,7 +5,8 @@ import java.util.List;
 public record GuardrailResponse(
         boolean allowed,
         String blockedStage,
-        boolean grounded,
+        boolean evidenceFound,
+        String disclaimer,
         String answer,
         List<GuardrailCheck> checks,
         List<RagCitation> citations,

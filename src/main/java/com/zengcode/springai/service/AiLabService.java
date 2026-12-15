@@ -5,6 +5,7 @@ import com.zengcode.springai.model.ArchitectureReview;
 import com.zengcode.springai.model.ChatResponse;
 import com.zengcode.springai.tools.DevOpsTools;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -96,7 +97,7 @@ public class AiLabService {
     }
 
     /**
-     * Live health probe against local Ollama API (/api/tags).
+     * Live health probe against local Ollama API (/api/tags) using exact model:tag comparison.
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> checkStatus() {
@@ -115,9 +116,9 @@ public class AiLabService {
                     "ollamaReachable", true,
                     "baseUrl", ollamaBaseUrl,
                     "configuredModel", activeModel,
-                    "modelInstalled", installedModels.stream().anyMatch(m -> m.startsWith(activeModel)),
+                    "modelInstalled", installedModels.stream().anyMatch(m -> matchesOllamaModel(m, activeModel)),
                     "embeddingModel", embeddingModel,
-                    "embeddingModelInstalled", installedModels.stream().anyMatch(m -> m.startsWith(embeddingModel)),
+                    "embeddingModelInstalled", installedModels.stream().anyMatch(m -> matchesOllamaModel(m, embeddingModel)),
                     "installedModels", installedModels
             );
         } catch (Exception ex) {
@@ -131,5 +132,25 @@ public class AiLabService {
                     "error", ex.getMessage() == null ? "Cannot connect to Ollama" : ex.getMessage()
             );
         }
+    }
+
+    /**
+     * Exact model:tag comparison following Ollama's default ":latest" tag rule.
+     * Example: configured "qwen2.5:7b" matches ONLY "qwen2.5:7b" (never "qwen2.5:7b-instruct"),
+     * while configured "bge-m3" matches "bge-m3" or "bge-m3:latest".
+     */
+    static boolean matchesOllamaModel(String installedName, String configuredName) {
+        if (installedName == null || configuredName == null) {
+            return false;
+        }
+        String installed = installedName.trim().toLowerCase(Locale.ROOT);
+        String configured = configuredName.trim().toLowerCase(Locale.ROOT);
+        if (configured.isEmpty()) {
+            return false;
+        }
+        if (configured.contains(":")) {
+            return installed.equals(configured);
+        }
+        return installed.equals(configured) || installed.equals(configured + ":latest");
     }
 }
