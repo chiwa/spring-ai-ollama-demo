@@ -72,17 +72,33 @@ flowchart LR
    ollama pull bge-m3
    ```
 
-## Quick Start
+## Quick Start (Start & Stop)
 
 ```bash
-# 1. Run unit tests (offline MockMvc tests)
+# 1. Start local Ollama service (port 11434)
+brew services start ollama
+
+# 2. Run unit tests (22 offline tests — no Ollama required)
 mvn clean test
 
-# 2. Start the Spring Boot 4.2 application on port 8090
+# 3. Start the Spring Boot 4.2 application on port 8090
 mvn spring-boot:run
 ```
 
-Open **http://localhost:8090** to explore all 4 showcases interactively, or execute requests from [`requests.http`](./requests.http).
+Open **http://localhost:8090** to explore all **8 showcases** interactively, or execute requests from [`requests.http`](./requests.http).
+
+### Stopping Services (Free RAM After Demo)
+
+```bash
+# 1. Stop Spring Boot: press Ctrl+C in the terminal running mvn spring-boot:run
+
+# 2. Stop Ollama background service
+brew services stop ollama
+
+# 3. Verify ports 8090 and 11434 are closed
+lsof -nP -iTCP:8090 -sTCP:LISTEN || echo "PORT 8090 CLOSED"
+lsof -nP -iTCP:11434 -sTCP:LISTEN || echo "PORT 11434 CLOSED"
+```
 
 ---
 

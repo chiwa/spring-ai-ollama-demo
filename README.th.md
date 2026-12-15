@@ -58,7 +58,7 @@ flowchart LR
 
 > **หมายเหตุเรื่องข้อมูลเดโม:** ใน `DevOpsTools` เมธอด `getCurrentBangkokTime()` อ่านเวลาจริงจากเครื่องและ `calculateSlaDowntime()` คำนวณตัวเลข SLA จริง ส่วน `checkServiceHealth()` และ `lookupOrderStatus()` เป็น **ข้อมูลจำลอง (Mock Data)** ที่เขียนไว้ในหน่วยความจำเพื่อให้รันเดโมแบบ Offline ได้ทันทีโดยไม่ต้องต่อฐานข้อมูลหรือคลัสเตอร์จริงครับ
 
-👉 อ่านคำอธิบายเชิงลึกพร้อม Mermaid Diagram ของทั้ง 4 Showcase ได้ที่ **[คู่มือสถาปัตยกรรม (ภาษาไทย)](./docs/architecture.th.md)** ([English Version](./docs/architecture.en.md))
+👉 อ่านคำอธิบายเชิงลึกพร้อม Mermaid Diagram ของทั้ง **8 Showcase** ได้ที่ **[คู่มือสถาปัตยกรรม (ภาษาไทย)](./docs/architecture.th.md)** ([English Version](./docs/architecture.en.md))
 
 ---
 
@@ -72,17 +72,33 @@ flowchart LR
    ollama pull bge-m3
    ```
 
-## วิธีเริ่มต้นรันใช้งาน
+## วิธีเปิดและปิดใช้งาน (Start & Stop)
 
 ```bash
-# 1. รัน Unit Tests (ไม่ต้องต่อ Ollama ก็ผ่านได้)
+# 1. เปิด Ollama service (port 11434)
+brew services start ollama
+
+# 2. รัน Unit Tests (22 เทสต์แบบ Offline ไม่ต้องต่อ Ollama ก็ผ่านได้)
 mvn clean test
 
-# 2. สตาร์ตแอป Spring Boot 4.2 บน port 8090
+# 3. สตาร์ตแอป Spring Boot 4.2 บน port 8090
 mvn spring-boot:run
 ```
 
-เปิดเบราว์เซอร์ไปที่ **http://localhost:8090** เพื่อกดทดสอบทั้ง 4 แท็บ หรือยิงผ่าน [`requests.http`](./requests.http)
+เปิดเบราว์เซอร์ไปที่ **http://localhost:8090** เพื่อกดทดสอบครบทั้ง **8 แท็บ** หรือยิงผ่าน [`requests.http`](./requests.http)
+
+### วิธีปิด Service หลังใช้งานเสร็จ (คืน RAM)
+
+```bash
+# 1. ปิด Spring Boot: กด Ctrl+C ในเทอร์มินัลที่รัน mvn spring-boot:run
+
+# 2. ปิด Ollama service ที่รันเบื้องหลัง
+brew services stop ollama
+
+# 3. ตรวจสอบว่า port 8090 และ 11434 ปิดเรียบร้อยแล้ว
+lsof -nP -iTCP:8090 -sTCP:LISTEN || echo "PORT 8090 CLOSED"
+lsof -nP -iTCP:11434 -sTCP:LISTEN || echo "PORT 11434 CLOSED"
+```
 
 ---
 
